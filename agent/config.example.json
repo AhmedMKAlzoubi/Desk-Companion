@@ -1,0 +1,11 @@
+{
+  "transport": "auto",
+  "wifi_host": "deskcompanion.local",
+  "rotation": 1,
+  "screens": ["clock", "weather", "calendar", "claude", "sys", "rib", "art"],
+  "led": true,
+  "claude_show_on_done_s": 20,
+  "ribbon_show_on_due_s": 20,
+  "art": "random",
+  "art_change_min": 10
+}
