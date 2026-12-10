@@ -20,13 +20,13 @@
 #include <time.h>
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
+#include <U8g2lib.h>            // fonts for the PC screens (install "U8g2" in Library Manager)
 #include <Arduino_GFX_Library.h>
 
 /* ---------- 1) FILL THESE IN -------------------------------- */
-//const char* WIFI_SSID = "Ahmed's S24 Ultra";
-//const char* WIFI_PASS = "Ahmed@128482";
-const char* WIFI_SSID = "Ahmed";
-const char* WIFI_PASS = "0508981447ahmed";
+/* WiFi name/password live in secrets.h (not committed).
+   Copy secrets.example.h to secrets.h and fill it in.          */
+#include "secrets.h"
 
 /* ---------- 2) YOUR TIMEZONE -------------------------------- */
 const char* TIMEZONE = "GST-4";         // Ajman, UAE (UTC+4, no daylight saving)
@@ -36,6 +36,7 @@ const char* NTP_SERVER = "pool.ntp.org";
 const unsigned long CLOCK_MS   = 12000;
 const unsigned long ANIM_MS    = 9000;
 const unsigned long TERRAIN_MS = 3000;
+const unsigned long PC_MS      = 10000;   // Claude / system / Ribbon / art screens
 
 /* ---------- 4) YOUR LOCATION (for weather) ------------------
    Default is Ajman, UAE. Change if you move.                  */
@@ -52,7 +53,7 @@ const float SUNSET_H  = 18.8;
 /* ---------- 5) YOUR CALENDAR --------------------------------
    Paste your Google Calendar "Secret address in iCal format"
    here (see README for how to get it). Leave as-is to disable. */
-const char* CAL_ICS_URL = "PASTE_YOUR_GOOGLE_ICAL_SECRET_URL_HERE";
+/* CAL_ICS_URL is in secrets.h too (it is a private link). */
 const unsigned long CAL_MS         = 14000;    // calendar screen show time
 const unsigned long CAL_REFRESH_MS = 1800000;  // re-fetch every 30 min
 
@@ -64,14 +65,17 @@ const unsigned long CAL_REFRESH_MS = 1800000;  // re-fetch every 30 min
 #define LCD_RST  21
 #define LCD_BL   22
 
-#define ROTATION 1            // 1 or 3 (both landscape; 3 = flipped)
+/* Rotation is set at runtime (0/2 portrait, 1/3 landscape) and saved;
+   the PC agent can change it. The canvas stays in the panel's native
+   172x320 and rotates its drawing, so switching needs no realloc.
+   The boot animation and weather scene are drawn for landscape.  */
 #define SCR_W 320
 #define SCR_H 172
 
 Arduino_DataBus *bus = new Arduino_ESP32SPI(LCD_DC, LCD_CS, LCD_SCLK, LCD_MOSI);
 Arduino_GFX *output = new Arduino_ST7789(
-    bus, LCD_RST, ROTATION, true, 172, 320, 34, 0, 34, 0);
-Arduino_Canvas *gfx = new Arduino_Canvas(SCR_W, SCR_H, output);
+    bus, LCD_RST, 0, true, 172, 320, 34, 0, 34, 0);
+Arduino_Canvas *gfx = new Arduino_Canvas(172, 320, output);
 
 /* ---------- Colors (black & white theme) ------------------- */
 #define COL_BG     RGB565_BLACK
@@ -103,12 +107,13 @@ void thickLine(int x0, int y0, int x1, int y1, uint16_t c) {
 /* ============================================================
    SCREEN ROTATION
    ============================================================ */
-enum Screen { SCR_CLOCK, SCR_WEATHER, SCR_CALENDAR, SCR_COUNT };
+enum Screen { SCR_CLOCK, SCR_WEATHER, SCR_CALENDAR, SCR_CLAUDE, SCR_SYS, SCR_MEDIA, SCR_RIBBON, SCR_ART, SCR_COUNT };
 int           currentScreen = SCR_CLOCK;
 unsigned long screenStart   = 0;
 unsigned long screenDuration(int s) {
   if (s == SCR_CLOCK)    return CLOCK_MS;
   if (s == SCR_CALENDAR) return CAL_MS;
+  if (s >= SCR_CLAUDE)   return PC_MS;
   return ANIM_MS;
 }
 
@@ -123,11 +128,13 @@ void drawClockFrame() {
   int h12 = t.tm_hour % 12; if (h12 == 0) h12 = 12;
   const char* ampm = (t.tm_hour < 12) ? "AM" : "PM";
   snprintf(buf, sizeof(buf), "%d:%02d %s", h12, t.tm_min, ampm);
-  drawCentered(buf, 40, 5, WHITE);
+  bool wide = gfx->width() > gfx->height();
+  int  y0 = wide ? 0 : 70;               // portrait: centre the block vertically
+  drawCentered(buf, y0 + 40, wide ? 5 : 3, WHITE);
   snprintf(buf, sizeof(buf), ":%02d", t.tm_sec);
-  drawCentered(buf, 98, 3, WHITE);
+  drawCentered(buf, y0 + (wide ? 98 : 80), 3, WHITE);
   strftime(buf, sizeof(buf), "%a  %d %b", &t);
-  drawCentered(buf, 138, 2, WHITE);
+  drawCentered(buf, y0 + (wide ? 138 : 120), 2, WHITE);
   uint16_t dot = (WiFi.status() == WL_CONNECTED) ? RGB565_GREEN : RGB565_RED;
   gfx->fillCircle(gfx->width() / 2, gfx->height() - 12, 4, dot);
 }
@@ -709,7 +716,7 @@ void processICSLine(const String &line) {
 
 bool fetchCalendar() {
   if (WiFi.status() != WL_CONNECTED) { calMsg = "No WiFi"; return false; }
-  if (String(CAL_ICS_URL).startsWith("PASTE")) { calMsg = "Set CAL_ICS_URL in sketch"; calValid = true; return false; }
+  if (String(CAL_ICS_URL).startsWith("PASTE")) { calMsg = "Set CAL_ICS_URL in secrets.h"; calValid = true; return false; }
 
   calCount = 0; icsEventsSeen = 0; icsInEvent = false;
   WiFiClientSecure client;
@@ -755,7 +762,7 @@ void drawCalendarFrame() {
   gfx->fillScreen(COL_BG);
   gfx->setTextSize(2); gfx->setTextColor(WHITE);
   gfx->setCursor(8, 6); gfx->print("CALENDAR");
-  gfx->drawFastHLine(8, 27, SCR_W - 16, GREY_D);
+  gfx->drawFastHLine(8, 27, gfx->width() - 16, GREY_D);
 
   if (calCount == 0) {
     gfx->setTextSize(1); gfx->setTextColor(GREY_L);
@@ -776,7 +783,8 @@ void drawCalendarFrame() {
     gfx->setTextSize(2); gfx->setTextColor(WHITE);
     gfx->setCursor(10, y + 11);
     String su = calEv[i].summary;
-    if (su.length() > 24) su = su.substring(0, 24);
+    int maxc = (gfx->width() - 20) / 12;
+    if ((int)su.length() > maxc) su = su.substring(0, maxc);
     gfx->print(su);
 
     y += 34;
@@ -784,6 +792,9 @@ void drawCalendarFrame() {
 }
 
 /* ============================================================ */
+void enterScreen(int s);
+#include "pc_link.h"
+
 void enterScreen(int s) {
   switch (s) {
     case SCR_CALENDAR:
@@ -817,6 +828,7 @@ void drawLoadingOverlay(const char *msg) {
 }
 
 void setup() {
+  Serial.setRxBufferSize(4096);   // PC messages keep arriving during slow HTTP fetches
   Serial.begin(115200);
   randomSeed(esp_random());
 
@@ -824,15 +836,17 @@ void setup() {
   digitalWrite(LCD_BL, HIGH);
 
   gfx->begin();
+  gfx->setUTF8Print(true);
+  gfx->setRotation(1);            // boot animation is landscape
   gfx->fillScreen(COL_BG);
 
   /* Loading screen = the cat running through terrain, shown while
      we connect to WiFi and load the first data. */
   initCatRun();
   WiFi.mode(WIFI_STA);
-  WiFi.begin(WIFI_SSID, WIFI_PASS);
+  if (strlen(WIFI_SSID)) WiFi.begin(WIFI_SSID, WIFI_PASS);
   unsigned long start = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - start < 20000) {
+  while (strlen(WIFI_SSID) && WiFi.status() != WL_CONNECTED && millis() - start < 20000) {
     drawCatRunFrame();
     drawLoadingOverlay("Connecting to WiFi...");
     gfx->flush();
@@ -857,21 +871,37 @@ void setup() {
     Serial.println("\nWiFi failed.");
   }
 
+  pcLinkBegin();
+  applyRotation(prefs.getUChar("rot", 1));
   currentScreen = SCR_CLOCK;
   screenStart = millis();
   enterScreen(currentScreen);
 }
 
 void loop() {
-  if (millis() - screenStart > screenDuration(currentScreen)) {
-    currentScreen = (currentScreen + 1) % SCR_COUNT;
-    screenStart = millis();
-    enterScreen(currentScreen);
-  }
+  pcLinkPoll();
+  updateLed();
+
+  if (holdScreen >= 0 && holdUntil && millis() > holdUntil) holdScreen = -1;
+  bool held = holdScreen >= 0;
+  if (!held && (millis() - screenStart > screenDuration(currentScreen) || !screenAvailable(currentScreen)))
+    goScreen(stepScreen(currentScreen, 1));
+  static int reported = -1;                         // tell the desktop app which panel is up
+  if (currentScreen != reported) { reported = currentScreen; Serial.printf("DESK scr=%s\n", SCREEN_NAMES[currentScreen]); }
+  gfx->setFont((const GFXfont *)NULL);  // original screens use the built-in font
+  gfx->setTextSize(1);
   switch (currentScreen) {
     case SCR_CLOCK:    drawClockFrame();    break;
-    case SCR_WEATHER:  drawWeatherFrame();  break;
+    case SCR_WEATHER:
+      if (landscape()) drawWeatherFrame();
+      else { gfx->fillScreen(COL_BG); drawCentered("Weather: landscape only", 150, 1, COL_STATUS); }
+      break;
     case SCR_CALENDAR: drawCalendarFrame(); break;
+    case SCR_CLAUDE:   drawClaudeFrame();   break;
+    case SCR_SYS:      drawSysFrame();      break;
+    case SCR_MEDIA:    drawMediaFrame();    break;
+    case SCR_RIBBON:   drawRibbonFrame();   break;
+    case SCR_ART:      drawArtFrame();      break;
   }
   gfx->flush();
   delay(20);
