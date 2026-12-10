@@ -1,6 +1,6 @@
 # Desk Companion
 
-A little desktop companion running on the **Waveshare ESP32-C6-LCD-1.47** (172×320 screen). It rotates between a clock, weather, your calendar, and now your laptop: **Claude Code task progress**, **CPU / GPU / RAM load and temperatures**, **Ribbon reminders**, and **ASCII art** you pick. It lives in a 3D-printed pod that clips magnetically onto the side of a laptop lid or monitor, in landscape or portrait.
+A little desktop companion running on the **Waveshare ESP32-C6-LCD-1.47** (172×320 screen). It rotates between a clock, weather, your calendar, and now your laptop: **Claude Code task progress**, **CPU / GPU / RAM load and temperatures**, **what's playing** (Spotify, YouTube, any player), **Ribbon reminders**, and **ASCII art** you pick. A small desktop app controls it, with global keyboard shortcuts to flip between panels. It lives in a 3D-printed pod that clips magnetically onto the side of a laptop lid or monitor, in landscape or portrait.
 
 ## Build stages
 
@@ -10,6 +10,7 @@ A little desktop companion running on the **Waveshare ESP32-C6-LCD-1.47** (172×
 - [x] **Stage 4**: Calendar (Google iCal link)
 - [x] **Stage 5**: Laptop link: Claude progress, system stats, Ribbon, ASCII art; landscape or portrait ← you are here
 - [x] **Stage 6**: Printable pod + clip-on magnetic mounts
+- [x] **Stage 7**: Media panel (Spotify / YouTube / any player) and the desktop app with global shortcuts
 
 ## How it fits together
 
@@ -19,11 +20,12 @@ A little desktop companion running on the **Waveshare ESP32-C6-LCD-1.47** (172×
  │ agent/desk_agent.py          │ ───────────────────────► │ Clock         │
  │  • Claude Code transcripts   │      or WiFi (UDP)       │ Weather       │
  │  • psutil, nvidia-smi, LHM   │ ───────────────────────► │ Calendar      │
- │  • Ribbon's nudge.json       │                          │ Claude        │
- │  • art/*.txt                 │                          │ System        │
- └──────────────────────────────┘                          │ Ribbon        │
-                                                           │ ASCII art     │
-                                                           └───────────────┘
+ │  • Windows media sessions    │                          │ Claude        │
+ │  • Ribbon's nudge.json       │                          │ System        │
+ │  • art/*.txt                 │                          │ Media         │
+ │ agent/app.py: tray app,      │                          │ Ribbon        │
+ │   controls, global shortcuts │                          │ ASCII art     │
+ └──────────────────────────────┘                          └───────────────┘
 ```
 
 The agent sends one line of JSON per message; the board shows whatever is fresh and skips screens that have nothing to show (no PC = the original clock/weather/calendar rotation).
@@ -34,6 +36,7 @@ The agent sends one line of JSON per message; the board shows whatever is fresh 
 |---|---|
 | **Claude** | Task title, elapsed time (counts live), output / context / total tokens, plan progress bar (3/7) with the current step, and the tool running now. When a task finishes it jumps to this screen for 20 s and the RGB LED blinks. |
 | **System** | CPU, GPU, RAM: load %, temperature, and a detail line (CPU name, VRAM used, RAM used). Temperatures at 85 °C+ turn rose gold. |
+| **Media** | Whatever Windows shows in its media flyout: the app's icon (Spotify, YouTube, Netflix, Twitch; a play icon for other browsers, a note for other players), title, artist or channel, and a progress bar with elapsed / total time that moves smoothly. Shows while playing and for 5 minutes after you pause. Jumps here for 8 s when a new track starts. |
 | **Ribbon** | Reminders that are due (the "notifications", rose dot, LED glows) then what's coming up, with times. Jumps here for 20 s when one comes due. |
 | **ASCII art** | Any text file, auto-sized to the biggest monospace font that fits. |
 | Clock / Weather / Calendar | As before. Weather is landscape-only (the scene is drawn for 320×172). The clock also works with no WiFi: it takes its time from the PC. |
@@ -62,13 +65,24 @@ Command line equivalent (replace COM5 with your port):
 arduino-cli compile --upload -p COM5 -b "esp32:esp32:esp32c6:CDCOnBoot=cdc,PartitionScheme=huge_app" DeskCompanion
 ```
 
-## 2. Run the laptop agent
+## 2. Run the desktop app
 
 ```powershell
 cd agent
 python -m pip install -r requirements.txt
-python desk_agent.py
 ```
+
+Then double-click **`agent/Desk Companion.cmd`** (or run `pythonw app.py`). It runs the agent, sits in the tray (closing the window hides it; Quit is in the tray menu), and lets you:
+
+- step to the **next / previous panel**, or click a panel's name to jump to it (it stays 20 s, then rotation carries on);
+- pick which **panels rotate**, the **orientation**, the **LED**;
+- send **ASCII art** from `agent/art/`;
+- set **global shortcuts** (they work in any app): click **Change**, press the keys together, let go. Defaults: next panel **Ctrl+S+K**, previous **Ctrl+Alt+←**, back to rotating **Ctrl+Alt+↓**, Claude **Ctrl+Alt+C**, media **Ctrl+Alt+M**. Any combination works, including two ordinary keys plus modifiers. The last key of a shortcut is swallowed, so the K in Ctrl+S+K isn't typed, but the keys before it still reach the app you're in (Ctrl+S will still save). If that bothers you, pick a combo like Ctrl+Alt+→;
+- turn on **Start with Windows** (adds a shortcut to your Startup folder; it starts hidden in the tray).
+
+Shortcuts and settings are saved in `agent/config.json`. Over USB the app also shows which panel the board is on.
+
+The agent also runs on its own without the window: `python desk_agent.py`.
 
 It finds the board on USB by itself (Espressif USB ID). With no cable it sends over WiFi to `deskcompanion.local` (the board announces that name; it also prints its IP on USB as `DESK hello ip=…`). To force one, copy `config.example.json` to `config.json` and set `"transport": "usb"` or `"wifi"` (and `"wifi_host": "192.168.x.x"` if `.local` names don't resolve on your network).
 
@@ -84,6 +98,7 @@ $s=(New-Object -ComObject WScript.Shell).CreateShortcut("$env:APPDATA\Microsoft\
 - **GPU**: `nvidia-smi` (ships with the NVIDIA driver).
 - **CPU / RAM load**: `psutil`.
 - **CPU temperature** (and RAM temperature, if your sticks have a sensor: most laptop SODIMMs don't): Windows has no API for these, so install **[LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor)** (open source), run it as admin, tick **Options → Remote Web Server → Run** and **Options → Run on Windows Startup**. The agent reads `http://127.0.0.1:8085/data.json`. Without it, those show `--`.
+- **Media**: Windows' media sessions (the same list as the volume flyout), through the `winrt` packages. Browsers don't say which site is playing, so YouTube / Netflix / Twitch are recognised from the tab title.
 - **Ribbon**: reads (never writes) `%APPDATA%\com.nudge\nudge\nudge.json`, the file the Ribbon laptop app keeps in sync with your phone. Due = past its time, or "next time the laptop starts". Repeating reminders use their stored next time.
 
 ### Commands (while the agent runs)
@@ -93,13 +108,14 @@ python desk_agent.py art cat.txt                    # show agent/art/cat.txt now
 python desk_agent.py art C:\path\any.txt --hold 60  # pin it for 60 s
 "hello" | python desk_agent.py art -                # from stdin
 python desk_agent.py show sys --hold 0              # pin a screen (0 = until the next show)
+python desk_agent.py show next                      # next / prev panel
 python desk_agent.py show auto                      # back to rotating
 python desk_agent.py rotate 0                       # 0/2 portrait, 1/3 landscape (saved on the board)
 ```
 
 Drop your own `.txt` files into `agent/art/`. With `"art": "random"` the art screen picks a new one every 10 minutes. Art is up to 40 lines × 80 columns; characters outside Latin-1 become `?`.
 
-`config.json` also picks which screens rotate (`"screens"`), turns the LED off (`"led": false`) and sets how long the "task done" / "reminder due" jumps hold.
+`config.json` also picks which screens rotate (`"screens"`), turns the LED off (`"led": false`) and sets how long the "task done" / "reminder due" / "new track" jumps hold (`0` turns one off).
 
 Test the agent's parsing without a board: `python agent/test_agent.py`.
 
@@ -133,7 +149,7 @@ If the board's fit is off, `FIT` (clearance per side) and the "est." values at t
 
 ## Protocol
 
-The board accepts newline-terminated JSON on USB serial, or one JSON object per UDP datagram on port 47400. Message types (`claude`, `sys`, `rib`, `art`, `show`, `cfg`) are documented at the top of [`DeskCompanion/pc_link.h`](DeskCompanion/pc_link.h). Anything on your LAN can send to the UDP port; it can only change what's on the screen.
+The board accepts newline-terminated JSON on USB serial, or one JSON object per UDP datagram on port 47400. Message types (`claude`, `sys`, `media`, `rib`, `art`, `show`, `cfg`) are documented at the top of [`DeskCompanion/pc_link.h`](DeskCompanion/pc_link.h). Anything on your LAN can send to the UDP port; it can only change what's on the screen.
 
 ## Getting your Google Calendar link
 
@@ -157,6 +173,8 @@ Desk-Companion/
 │   ├── pc_link.h             # USB/WiFi link + Claude, System, Ribbon, art screens
 │   └── secrets.example.h     # copy to secrets.h (git-ignored)
 ├── agent/
+│   ├── app.py                # desktop app: tray, controls, global shortcuts
+│   ├── Desk Companion.cmd    # double-click to start the app
 │   ├── desk_agent.py         # laptop agent + art/show/rotate commands
 │   ├── test_agent.py
 │   ├── config.example.json

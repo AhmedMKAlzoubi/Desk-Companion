@@ -13,9 +13,14 @@
      {"t":"sys","cpu":23,"cpuT":71.5,"gpu":29,"gpuT":62,"ram":61,
       "ramT":-1,"cpuS":"..","gpuS":"..","ramS":"..","ep":1765200000}
      {"t":"rib","due":[{"w":"14:30","x":".."}],"up":[{"w":"Tue 09:00","x":".."}]}
+     {"t":"media","on":1,"app":"spotify","name":"Spotify","ti":"..","ar":"..",
+      "pos":83.2,"dur":221,"play":1}    (app: spotify|youtube|netflix|twitch|browser|other)
      {"t":"art","o":0,"n":12,"l":["line",...]}   (chunked by offset)
      {"t":"show","s":"art","hold":60}          (hold 0 = until next show)
-     {"t":"cfg","rot":1,"scr":"clock,weather,calendar,claude,sys,rib,art","led":1}
+     {"t":"show","s":"next"} / "prev"          (step through the rotation)
+     {"t":"show","s":"auto"}                   (back to rotating)
+   The board answers on USB with "DESK scr=<name>" whenever the panel changes.
+     {"t":"cfg","rot":1,"scr":"clock,weather,calendar,claude,sys,media,rib,art","led":1}
    ============================================================ */
 #pragma once
 #include <ArduinoJson.h>
@@ -52,6 +57,9 @@ struct RibItem { String w, x; };
 RibItem ribDue[RIB_MAX], ribUp[RIB_MAX];
 int ribDueN = 0, ribUpN = 0; unsigned long ribRx = 0;
 String artLines[ART_MAX_LINES]; int artN = 0;
+struct {
+  bool on = false, play = false; String app, name, ti, ar; float pos = 0, dur = 0; unsigned long rx = 0;
+} md;
 
 int      dispRot   = 1;            // 0/2 portrait, 1/3 landscape
 uint32_t scrMask   = 0xFFFFFFFF;   // which screens are in the rotation
@@ -65,16 +73,27 @@ char lineBuf[LINE_MAX]; size_t lineLen = 0;
 bool fresh(unsigned long rx) { return rx && millis() - rx < PC_STALE_MS; }
 bool landscape() { return gfx->width() > gfx->height(); }
 
+/* Same order as enum Screen */
+const char *const SCREEN_NAMES[SCR_COUNT] = {"clock", "weather", "calendar", "claude", "sys", "media", "rib", "art"};
+
 int screenByName(const char *s) {
-  if (!s) return -1;
-  if (!strcmp(s, "clock"))    return SCR_CLOCK;
-  if (!strcmp(s, "weather"))  return SCR_WEATHER;
-  if (!strcmp(s, "calendar")) return SCR_CALENDAR;
-  if (!strcmp(s, "claude"))   return SCR_CLAUDE;
-  if (!strcmp(s, "sys"))      return SCR_SYS;
-  if (!strcmp(s, "rib"))      return SCR_RIBBON;
-  if (!strcmp(s, "art"))      return SCR_ART;
+  for (int i = 0; s && i < SCR_COUNT; i++) if (!strcmp(s, SCREEN_NAMES[i])) return i;
   return -1;
+}
+
+bool screenAvailable(int s);
+/* Next (dir 1) or previous (dir -1) screen that has something to show */
+int stepScreen(int from, int dir) {
+  int s = from;
+  for (int i = 0; i < SCR_COUNT; i++) {
+    s = (s + dir + SCR_COUNT) % SCR_COUNT;
+    if (screenAvailable(s)) return s;
+  }
+  return SCR_CLOCK;
+}
+
+void goScreen(int s) {
+  currentScreen = s; screenStart = millis(); enterScreen(s);
 }
 
 void applyRotation(int r) {
@@ -121,13 +140,21 @@ void handleMessage(const char *line) {
     if (o == 0) artN = n;
     int i = o;
     for (JsonVariant v : doc["l"].as<JsonArray>()) { if (i >= artN) break; artLines[i++] = v.as<String>(); }
+  } else if (!strcmp(t, "media")) {
+    md.on = doc["on"] | 0; md.play = doc["play"] | 0;
+    md.app = doc["app"] | "other"; md.name = doc["name"] | ""; md.ti = doc["ti"] | ""; md.ar = doc["ar"] | "";
+    md.pos = doc["pos"] | 0.0f; md.dur = doc["dur"] | 0.0f; md.rx = millis();
   } else if (!strcmp(t, "show")) {
-    int s = screenByName(doc["s"]);
+    const char *name = doc["s"] | "";
+    int s = screenByName(name);
     if (s >= 0) {
       unsigned long hold = doc["hold"] | 0UL;
       holdScreen = s; holdUntil = hold ? millis() + hold * 1000UL : 0;
-      currentScreen = s; screenStart = millis(); enterScreen(s);
-    } else holdScreen = -1;           // {"t":"show","s":"auto"} = back to rotation
+      goScreen(s);
+    } else if (!strcmp(name, "next") || !strcmp(name, "prev")) {
+      holdScreen = -1;                // step, then keep rotating from there
+      goScreen(stepScreen(currentScreen, name[0] == 'n' ? 1 : -1));
+    } else holdScreen = -1;           // "auto" = back to rotation
   } else if (!strcmp(t, "cfg")) {
     if (doc["rot"].is<int>() && (doc["rot"].as<int>() & 3) != dispRot) {
       applyRotation(doc["rot"].as<int>()); prefs.putUChar("rot", dispRot);
@@ -182,6 +209,7 @@ bool screenAvailable(int s) {
     case SCR_CALENDAR: return strncmp(CAL_ICS_URL, "http", 4) == 0;
     case SCR_CLAUDE:   return fresh(cl.rx) && cl.on;
     case SCR_SYS:      return fresh(sy.rx);
+    case SCR_MEDIA:    return fresh(md.rx) && md.on;
     case SCR_RIBBON:   return fresh(ribRx) && (ribDueN + ribUpN) > 0;
     case SCR_ART:      return artN > 0;
   }
@@ -375,6 +403,81 @@ void drawRibbonFrame() {
       txt(it[i].x, 8 + tw, y, u8g2_font_helvR10_tf, c, 0, W - 16 - tw);
     }
     if (!pass && ribDueN && ribUpN) { gfx->drawFastHLine(8, y - row + 8, W - 16, P_LINE); y += 4; }
+  }
+}
+
+/* ============================================================
+   SCREEN: now playing (any app in the Windows media flyout)
+   ============================================================ */
+/* Brand icons from plain shapes, s = size in px, (cx, cy) = centre */
+void mediaIcon(const String &app, int cx, int cy, int s) {
+  int r = s / 2;
+  if (app == "spotify") {
+    gfx->fillCircle(cx, cy, r, C565(0x1D, 0xB9, 0x54));
+    /* three arcs: tops of circles centred below the icon (0 deg = 3 o'clock, clockwise) */
+    const float R[3] = {1.30f, 1.05f, 0.85f}, K[3] = {0.95f, 1.05f, 1.15f}, TH[3] = {0.17f, 0.15f, 0.13f}, SPAN[3] = {29, 30, 30};
+    for (int i = 0; i < 3; i++)
+      gfx->fillArc(cx, cy + (int)(K[i] * r), (int)(R[i] * r), (int)((R[i] - TH[i]) * r), 270 - SPAN[i], 270 + SPAN[i], P_BG);
+  } else if (app == "youtube") {
+    gfx->fillRoundRect(cx - r, cy - r * 7 / 10, s, s * 7 / 10, r * 4 / 10, C565(0xFF, 0x00, 0x00));
+    gfx->fillTriangle(cx - r / 4, cy - r * 3 / 10, cx - r / 4, cy + r * 3 / 10 - 1, cx + r * 3 / 10, cy, RGB565_WHITE);
+  } else if (app == "netflix") {
+    uint16_t red = C565(0xE5, 0x09, 0x14); int w = s / 6, h = s * 8 / 10, x0 = cx - s * 3 / 10, x1 = cx + s * 3 / 10 - w, y0 = cy - h / 2;
+    gfx->fillRect(x0, y0, w, h, red); gfx->fillRect(x1, y0, w, h, red);
+    gfx->fillTriangle(x0, y0, x0 + w, y0, x1 + w, y0 + h, red);
+    gfx->fillTriangle(x0, y0, x1, y0 + h, x1 + w, y0 + h, red);
+  } else if (app == "twitch") {
+    uint16_t pur = C565(0x91, 0x46, 0xFF);
+    gfx->fillRoundRect(cx - r * 8 / 10, cy - r, s * 8 / 10, s * 8 / 10, r / 5, pur);
+    gfx->fillTriangle(cx - r * 4 / 10, cy + r * 6 / 10 - 1, cx, cy + r * 6 / 10 - 1, cx - r * 4 / 10, cy + r, pur);
+    gfx->fillRect(cx - r * 3 / 10, cy - r / 2, s / 10, r * 6 / 10, RGB565_WHITE);
+    gfx->fillRect(cx + r / 10, cy - r / 2, s / 10, r * 6 / 10, RGB565_WHITE);
+  } else if (app == "browser") {          // play button in a ring
+    gfx->fillCircle(cx, cy, r, P_DIM); gfx->fillCircle(cx, cy, r - 3, P_BG);
+    gfx->fillTriangle(cx - r / 4, cy - r * 4 / 10, cx - r / 4, cy + r * 4 / 10, cx + r * 4 / 10, cy, P_TEXT);
+  } else {                                // music note
+    gfx->fillCircle(cx, cy, r, P_ROSE);
+    int hx = cx - r / 5, hy = cy + r / 3;
+    gfx->fillCircle(hx, hy, r / 4, P_BG);
+    gfx->fillRect(hx + r / 4 - 3, cy - r / 2, 3, hy - (cy - r / 2), P_BG);
+    gfx->fillTriangle(hx + r / 4 - 3, cy - r / 2, hx + r / 4 + r / 3, cy - r / 4, hx + r / 4 - 3, cy - r / 6, P_BG);
+  }
+}
+
+String fmtTime(float sec) {
+  long t = sec < 0 ? 0 : (long)sec; char b[16];
+  if (t >= 3600) snprintf(b, sizeof b, "%ld:%02ld:%02ld", t / 3600, (t / 60) % 60, t % 60);
+  else           snprintf(b, sizeof b, "%ld:%02ld", t / 60, t % 60);
+  return b;
+}
+
+void drawMediaFrame() {
+  int W = gfx->width(), H = gfx->height(); bool land = landscape();
+  gfx->fillScreen(P_BG);
+  String nm = md.name.length() ? md.name : String("MEDIA"); nm.toUpperCase();
+  header(nm.c_str(), md.play ? "PLAYING" : "PAUSED", md.play ? P_TEXT : P_DIM);
+  if (!fresh(md.rx) || !md.on) { waitingFor("Nothing playing"); return; }
+
+  float pos = md.pos + (md.play ? (millis() - md.rx) / 1000.0f : 0);
+  if (md.dur > 0 && pos > md.dur) pos = md.dur;
+
+  int y;
+  if (land) {
+    mediaIcon(md.app, 8 + 24, 32 + 24, 48);
+    y = wrap(md.ti, 68, 44, W - 76, 16, 2, u8g2_font_helvB12_tf, P_TEXT);
+    txt(md.ar, 68, y + 2, u8g2_font_helvR10_tf, P_DIM, 0, W - 76);
+  } else {
+    mediaIcon(md.app, W / 2, 70, 64);
+    y = wrap(md.ti, 8, 132, W - 16, 16, 3, u8g2_font_helvB12_tf, P_TEXT);
+    wrap(md.ar, 8, y + 2, W - 16, 14, 2, u8g2_font_helvR10_tf, P_DIM);
+  }
+  int by = H - 30;
+  if (md.dur > 0) {
+    bar(8, by, W - 16, 4, pos / md.dur, P_TEXT);
+    txt(fmtTime(pos), 8, by + 18, u8g2_font_helvB08_tf, P_DIM);
+    txt(fmtTime(md.dur), W - 8, by + 18, u8g2_font_helvB08_tf, P_DIM, 2);
+  } else {
+    txt(fmtTime(pos), 8, by + 18, u8g2_font_helvB08_tf, P_DIM);   // live stream: no length
   }
 }
 

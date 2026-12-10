@@ -3,11 +3,12 @@ Ribbon reminders and ASCII art to the ESP32 over USB or WiFi.
 
   python desk_agent.py                     run the agent (leave it running)
   python desk_agent.py art cat.txt [--hold 60]   show an ASCII-art file ("-" = stdin)
-  python desk_agent.py show claude|sys|rib|art|clock|weather|calendar|auto [--hold 30]
+  python desk_agent.py show claude|sys|media|rib|art|clock|weather|calendar [--hold 30]
+  python desk_agent.py show next|prev|auto   (next/prev panel; auto = back to rotating)
   python desk_agent.py rotate 0|1|2|3      0/2 portrait, 1/3 landscape
 
 The art/show/rotate commands talk to the running agent over 127.0.0.1.
-Needs: pip install pyserial psutil
+Needs: pip install -r requirements.txt
 """
 import glob
 import json
@@ -30,7 +31,7 @@ DEFAULTS = {
     "wifi_host": "deskcompanion.local",
     "wifi_port": 47400,
     "rotation": 1,                  # 0/2 portrait, 1/3 landscape
-    "screens": ["clock", "weather", "calendar", "claude", "sys", "rib", "art"],
+    "screens": ["clock", "weather", "calendar", "claude", "sys", "media", "rib", "art"],
     "led": True,
     "interval_s": 1.0,
     "claude_projects": "~/.claude/projects",
@@ -41,6 +42,8 @@ DEFAULTS = {
     "lhm_url": "http://127.0.0.1:8085/data.json",  # LibreHardwareMonitor web server (CPU/RAM temps)
     "art": "random",                # file name in art/, or "random" (changes every art_change_min)
     "art_change_min": 10,
+    "media_show_on_change_s": 8,    # jump to Media for a few seconds when a new track starts (0 = off)
+    "media_paused_hide_min": 5,     # drop the Media panel after this long paused
 }
 
 
@@ -272,6 +275,97 @@ class SysStats:
                 "ramS": f"{vm.used / 2**30:.1f}/{vm.total / 2**30:.0f} GB"}
 
 
+# ---------------------------------------------------------------- media (Windows media flyout)
+BROWSERS = ("chrome", "msedge", "firefox", "opera", "brave", "comet", "vivaldi", "arc", "zen", "thorium")
+SITES = (("YouTube", "youtube"), ("Netflix", "netflix"), ("Twitch", "twitch"))
+APP_NAMES = {"zunemusic": "Media Player", "applemusic": "Apple Music", "vlc": "VLC", "msedge": "Edge"}
+
+
+def window_titles():
+    import ctypes
+    from ctypes import wintypes as w
+    u, titles = ctypes.windll.user32, []
+
+    @ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+    def cb(h, _):
+        n = u.GetWindowTextLengthW(h)
+        if n and u.IsWindowVisible(h):
+            b = ctypes.create_unicode_buffer(n + 1)
+            u.GetWindowTextW(h, b, n + 1)
+            titles.append(b.value)
+        return True
+    u.EnumWindows(cb, 0)
+    return titles
+
+
+def media_kind(aumid, title, titles):
+    """(icon kind, display name) for a media session's app id, e.g. 'Spotify.exe', 'Chrome'."""
+    a = aumid.lower()
+    base = re.split(r"[.!_]", aumid.split("\\")[-1])[0] if "zunemusic" not in a else "zunemusic"
+    if "spotify" in a:
+        return "spotify", "Spotify"
+    if any(b in a for b in BROWSERS):
+        key = title[:30]
+        for t in titles:                     # browsers don't say which site: look at the tab title
+            if key and key in t:
+                for site, kind in SITES:
+                    if site in t:
+                        return kind, site
+        return "browser", APP_NAMES.get(base.lower(), base.capitalize())
+    return "other", APP_NAMES.get(base.lower(), base)
+
+
+class MediaWatcher:
+    def __init__(self, cfg):
+        self.hide_after = cfg["media_paused_hide_min"] * 60
+        self.mgr, self.paused_since, self.key = None, None, None
+        try:
+            import asyncio
+            from winrt.windows.media.control import \
+                GlobalSystemMediaTransportControlsSessionManager as Manager
+            self.loop, self.Manager = asyncio.new_event_loop(), Manager
+        except ImportError:                  # pip install -r requirements.txt
+            self.loop = None
+
+    async def _read(self):
+        if not self.mgr:
+            self.mgr = await self.Manager.request_async()
+        sessions = list(self.mgr.get_sessions())
+        cur = self.mgr.get_current_session()
+        playing = [x for x in sessions if x.get_playback_info().playback_status == 4]
+        s = (cur if cur in playing else playing[0]) if playing else cur
+        if not s:
+            return None
+        props = await s.try_get_media_properties_async()
+        return s, props, s.get_timeline_properties(), s.get_playback_info().playback_status == 4
+
+    def message(self, now):
+        if not self.loop:
+            return {"t": "media", "on": 0}
+        try:
+            got = self.loop.run_until_complete(self._read())
+        except Exception:                    # media service restarted etc.: try again next tick
+            self.mgr = None
+            return {"t": "media", "on": 0}
+        if not got:
+            return {"t": "media", "on": 0}
+        s, props, tl, playing = got
+        dur = max((tl.end_time - tl.start_time).total_seconds(), 0)
+        pos = tl.position.total_seconds()
+        if playing and tl.last_updated_time.year > 2000:   # apps update the position now and then
+            pos += max(0.0, now - tl.last_updated_time.timestamp())
+        pos = min(pos, dur) if dur else pos
+        key = (s.source_app_user_model_id, props.title)
+        if playing or key != self.key:
+            self.paused_since = None if playing else now
+        self.key = key
+        kind, name = media_kind(s.source_app_user_model_id, props.title or "", window_titles())
+        on = playing or (self.paused_since is not None and now - self.paused_since < self.hide_after)
+        return {"t": "media", "on": int(bool(on and props.title)), "app": kind, "name": clean(name, 20),
+                "ti": clean(props.title, 90), "ar": clean(props.artist or props.album_title, 60),
+                "pos": round(pos, 1), "dur": round(dur, 1), "play": int(playing)}
+
+
 # ---------------------------------------------------------------- Ribbon
 def when_label(ts, now):
     d, n = datetime.fromtimestamp(ts), datetime.fromtimestamp(now)
@@ -341,6 +435,7 @@ def art_files():
 class Link:
     def __init__(self, cfg):
         self.cfg, self.ser, self.udp_addr, self.kind = cfg, None, None, None
+        self.screen, self.rx = "", b""          # panel the board says it's showing (USB only)
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
     @staticmethod
@@ -377,8 +472,13 @@ class Link:
         try:
             if self.ser:
                 self.ser.write((line + "\n").encode("utf-8"))
-                if self.ser.in_waiting:
-                    self.ser.read(self.ser.in_waiting)   # drain "DESK hello" lines
+                if self.ser.in_waiting:              # "DESK hello ..." / "DESK scr=media" lines
+                    self.rx += self.ser.read(self.ser.in_waiting)
+                    *lines, self.rx = self.rx.split(b"\n")
+                    for l in lines:
+                        m = re.search(rb"scr=(\w+)", l)
+                        if m:
+                            self.screen = m.group(1).decode()
             elif self.udp_addr:
                 self.sock.sendto(line.encode("utf-8"), self.udp_addr)
             else:
@@ -395,24 +495,37 @@ class Link:
             except Exception:
                 pass
         self.ser = self.udp_addr = self.kind = None
+        self.screen = ""
 
 
 # ---------------------------------------------------------------- main loop
-def run():
+def safe(fn, *args):
+    """One broken data source (odd file, driver hiccup) mustn't stop the others."""
+    try:
+        return fn(*args)
+    except Exception as e:
+        print(f"{getattr(fn, '__qualname__', fn)} failed: {e!r}")
+        return None
+
+
+def run(state=None):
+    """Main loop. `state` (a dict) gets link / screen updates, for the desktop app."""
+    state = state if state is not None else {}
     cfg = load_config()
     link = Link(cfg)
-    claude, stats = ClaudeWatcher(cfg), SysStats(cfg)
+    claude, stats, media = ClaudeWatcher(cfg), SysStats(cfg), MediaWatcher(cfg)
     ctl = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     ctl.bind(("127.0.0.1", CONTROL_PORT))
     ctl.setblocking(False)
     cfg_msg = {"t": "cfg", "rot": cfg["rotation"], "scr": ",".join(cfg["screens"]), "led": int(cfg["led"])}
     last_cfg = last_art = 0
     art_msgs = []
-    prev_state, prev_due = None, set()
+    prev_state, prev_due, prev_track = None, set(), None
     print("Desk Companion agent running. Ctrl+C to stop.")
     while True:
         now = time.time()
         if not link.kind:
+            state.update(link=None, screen="")
             if link.connect():
                 print("Connected:", link.kind)
                 last_cfg = last_art = 0
@@ -433,19 +546,24 @@ def run():
             last_art = now
         if now - last_cfg < 1.5:            # art goes with cfg (after connect / reboot)
             out += art_msgs
-        try:
-            cm = claude.poll(now)
-        except OSError:
-            cm = None
+        cm = safe(claude.poll, now)
         if cm:
             out.append(cm)
             if prev_state and prev_state != "done" and cm["st"] == "done" and cfg["claude_show_on_done_s"]:
                 out.append({"t": "show", "s": "claude", "hold": cfg["claude_show_on_done_s"]})
             prev_state = cm["st"]
-        out.append(stats.message(now))
+        sm = safe(stats.message, now)
+        if sm:
+            out.append(sm)
+        mm = safe(media.message, now) or {"t": "media", "on": 0}
+        out.append(mm)
+        track = (mm.get("ti"), mm.get("ar")) if mm["on"] and mm.get("play") else None
+        if track and track != prev_track and cfg["media_show_on_change_s"]:
+            out.append({"t": "show", "s": "media", "hold": cfg["media_show_on_change_s"]})
+        prev_track = track or prev_track
         items = read_ribbon(cfg["ribbon_file"])
         if items is not None:
-            rm, due_ids = ribbon_message(items, now)
+            rm, due_ids = safe(ribbon_message, items, now) or ({"t": "rib", "due": [], "up": []}, set())
             out.append(rm)
             if due_ids - prev_due and cfg["ribbon_show_on_due_s"]:
                 out.append({"t": "show", "s": "rib", "hold": cfg["ribbon_show_on_due_s"]})
@@ -464,12 +582,13 @@ def run():
             if arts:
                 art_msgs, last_art = arts, now   # CLI art stays until art_change_min passes
             for m in msgs:
-                if m.get("t") == "cfg" and "rot" in m:
-                    cfg_msg["rot"] = m["rot"]    # so the periodic cfg doesn't undo it
+                if m.get("t") == "cfg":
+                    cfg_msg.update({k: v for k, v in m.items() if k != "t"})  # periodic cfg keeps it
         for m in out:
             if not link.send(m):
                 print("Link lost, reconnecting...")
                 break
+        state.update(link=link.kind, screen=link.screen, media=mm)
         time.sleep(cfg["interval_s"])
 
 
@@ -495,9 +614,29 @@ def cli(argv):
     else:
         print(__doc__)
         return
+    send_control(msgs)
+    print("Sent. (The agent must be running.)")
+
+
+def send_control(msgs):
+    """Hand messages to the running agent (it owns the USB port), which relays them to the board."""
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.sendto("\n".join(json.dumps(m) for m in msgs).encode("utf-8"), ("127.0.0.1", CONTROL_PORT))
-    print("Sent. (The agent must be running.)")
+    s.close()
+
+
+def save_config(changes):
+    """Merge `changes` into config.json (only keys that differ from the defaults are kept)."""
+    path = os.path.join(HERE, "config.json")
+    cur = {}
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            cur = json.load(f)
+    cur.update(changes)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(cur, f, indent=2)
+    os.replace(tmp, path)
 
 
 if __name__ == "__main__":
