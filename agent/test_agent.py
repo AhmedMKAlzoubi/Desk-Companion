@@ -4,7 +4,7 @@ import os
 import tempfile
 import time
 
-from desk_agent import ClaudeTranscript, art_messages, clean, ribbon_message
+from desk_agent import ClaudeTranscript, art_messages, clean, media_kind, ribbon_message
 
 
 def test_transcript():
@@ -65,8 +65,17 @@ def test_text():
     assert sum(len(m["l"]) for m in msgs) == 23
 
 
+def test_media_kind():
+    assert media_kind("Spotify.exe", "x", []) == ("spotify", "Spotify")
+    assert media_kind("Chrome", "Song", ["Song - YouTube - Google Chrome"]) == ("youtube", "YouTube")
+    assert media_kind("Comet.FNMM", "Show", ["Show | Netflix - Comet"]) == ("netflix", "Netflix")
+    assert media_kind("MSEdge", "a", ["other tab"]) == ("browser", "Edge")
+    assert media_kind("vlc.exe", "a", []) == ("other", "VLC")
+
+
 if __name__ == "__main__":
     test_transcript()
     test_ribbon()
     test_text()
+    test_media_kind()
     print("ok")

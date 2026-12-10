@@ -107,7 +107,7 @@ void thickLine(int x0, int y0, int x1, int y1, uint16_t c) {
 /* ============================================================
    SCREEN ROTATION
    ============================================================ */
-enum Screen { SCR_CLOCK, SCR_WEATHER, SCR_CALENDAR, SCR_CLAUDE, SCR_SYS, SCR_RIBBON, SCR_ART, SCR_COUNT };
+enum Screen { SCR_CLOCK, SCR_WEATHER, SCR_CALENDAR, SCR_CLAUDE, SCR_SYS, SCR_MEDIA, SCR_RIBBON, SCR_ART, SCR_COUNT };
 int           currentScreen = SCR_CLOCK;
 unsigned long screenStart   = 0;
 unsigned long screenDuration(int s) {
@@ -884,17 +884,10 @@ void loop() {
 
   if (holdScreen >= 0 && holdUntil && millis() > holdUntil) holdScreen = -1;
   bool held = holdScreen >= 0;
-  if (!held && (millis() - screenStart > screenDuration(currentScreen) || !screenAvailable(currentScreen))) {
-    int next = currentScreen;
-    for (int i = 0; i < SCR_COUNT; i++) {           // next screen that has something to show
-      next = (next + 1) % SCR_COUNT;
-      if (screenAvailable(next)) break;
-    }
-    if (!screenAvailable(next)) next = SCR_CLOCK;
-    currentScreen = next;
-    screenStart = millis();
-    enterScreen(currentScreen);
-  }
+  if (!held && (millis() - screenStart > screenDuration(currentScreen) || !screenAvailable(currentScreen)))
+    goScreen(stepScreen(currentScreen, 1));
+  static int reported = -1;                         // tell the desktop app which panel is up
+  if (currentScreen != reported) { reported = currentScreen; Serial.printf("DESK scr=%s\n", SCREEN_NAMES[currentScreen]); }
   gfx->setFont((const GFXfont *)NULL);  // original screens use the built-in font
   gfx->setTextSize(1);
   switch (currentScreen) {
@@ -906,6 +899,7 @@ void loop() {
     case SCR_CALENDAR: drawCalendarFrame(); break;
     case SCR_CLAUDE:   drawClaudeFrame();   break;
     case SCR_SYS:      drawSysFrame();      break;
+    case SCR_MEDIA:    drawMediaFrame();    break;
     case SCR_RIBBON:   drawRibbonFrame();   break;
     case SCR_ART:      drawArtFrame();      break;
   }

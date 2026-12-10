@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Desk Companion app: mockup</title>
+<style>
+  :root{--paper:#FAF8F6;--ink:#2A2627;--dim:#7A7274;--line:#E8E2DE;--rose:#A06756;--wash:#F3ECE8;
+        --black:#111113;--silver:#E6E7EA;--sdim:#8A8C93;--sline:#2C2C31;--srose:#D3A497}
+  body{margin:0;background:#EDEAE7;font:14px "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;color:var(--ink);
+       display:flex;gap:48px;padding:48px;flex-wrap:wrap;align-items:flex-start}
+  h2{font-size:12px;font-weight:600;color:var(--dim);margin:0 0 10px;letter-spacing:.02em}
+  .win{width:460px;background:var(--paper);border:1px solid #D9D2CE;border-radius:8px;box-shadow:0 12px 40px #0002;overflow:hidden}
+  .bar{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line);font-size:12px}
+  .bar b{font-weight:600}.bar .x{margin-left:auto;color:var(--dim);letter-spacing:8px}
+  section{padding:16px 18px;border-bottom:1px solid var(--line)}
+  .status{display:flex;align-items:center;gap:10px}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--rose)}
+  .status small{color:var(--dim);margin-left:auto}
+  .now{display:flex;align-items:center;gap:10px;margin-top:12px}
+  .now .cur{flex:1;text-align:center;padding:10px;background:var(--wash);border-radius:6px;font-weight:600}
+  button{font:inherit;border:1px solid var(--line);background:#fff;border-radius:6px;padding:7px 12px;color:var(--ink)}
+  button.primary{background:var(--rose);border-color:var(--rose);color:#fff}
+  .chips{display:flex;flex-wrap:wrap;gap:6px}
+  .chip{border:1px solid var(--line);border-radius:14px;padding:4px 10px;background:#fff;font-size:13px}
+  .chip.on{border-color:var(--rose);color:var(--rose)}
+  .row{display:flex;align-items:center;padding:6px 0}
+  .row span{flex:1}
+  kbd{font:12px "Cascadia Mono",Consolas,monospace;border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:2px 6px;background:#fff;margin-left:3px}
+  .row a{color:var(--rose);font-size:12px;margin-left:12px;text-decoration:none}
+  .seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+  .seg div{padding:6px 12px;border-right:1px solid var(--line);font-size:13px}.seg div:last-child{border:0}
+  .seg .on{background:var(--wash);color:var(--rose);font-weight:600}
+  .note{color:var(--dim);font-size:12px;margin-top:6px}
+  /* ESP screens, 2x scale */
+  .esp{width:640px;height:344px;background:var(--black);border-radius:6px;position:relative;font-family:Helvetica,Arial,sans-serif;color:var(--silver);
+       box-shadow:0 0 0 14px #1d1d20,0 0 0 15px #3a3a40,0 20px 50px #0004}
+  .esp .hdr{position:absolute;left:16px;right:16px;top:12px;display:flex;font-weight:700;font-size:16px}
+  .esp .hdr .a{color:var(--srose)}.esp .hdr .b{margin-left:auto;color:var(--sdim)}
+  .esp .rule{position:absolute;left:16px;right:16px;top:40px;height:2px;background:var(--sline)}
+  .esp .icon{position:absolute;left:16px;top:64px;width:96px;height:96px}
+  .esp .ti{position:absolute;left:132px;right:16px;top:64px;font-weight:700;font-size:26px;line-height:30px}
+  .esp .ar{position:absolute;left:132px;right:16px;top:130px;color:var(--sdim);font-size:20px}
+  .esp .prog{position:absolute;left:16px;right:16px;bottom:56px;height:8px;background:var(--sline)}
+  .esp .prog i{display:block;height:100%;width:38%;background:var(--silver)}
+  .esp .t{position:absolute;bottom:20px;font-weight:700;font-size:18px;color:var(--sdim)}
+</style></head><body>
+
+<div>
+  <h2>DESKTOP APP (laptop, light: Ribbon's paper white + rose gold)</h2>
+  <div class="win">
+    <div class="bar"><b>Desk Companion</b><span class="x">–  ✕</span></div>
+    <section>
+      <div class="status"><span class="dot"></span><b>Connected over USB</b><small>COM5</small></div>
+      <div class="now"><button>‹ Prev</button><div class="cur">Now showing: Media</div><button>Next ›</button></div>
+      <div class="note">Close = hide to the tray. The panel jumps here and keeps rotating; "Pin" holds it.</div>
+    </section>
+    <section>
+      <h2>PANELS IN THE ROTATION</h2>
+      <div class="chips"><span class="chip on">Clock</span><span class="chip on">Weather</span><span class="chip">Calendar</span>
+        <span class="chip on">Claude</span><span class="chip on">System</span><span class="chip on">Media</span><span class="chip on">Ribbon</span><span class="chip on">Art</span></div>
+    </section>
+    <section>
+      <h2>ORIENTATION</h2>
+      <div class="seg"><div class="on">Landscape</div><div>Portrait</div><div>Landscape ↻</div><div>Portrait ↻</div></div>
+    </section>
+    <section>
+      <h2>SHORTCUTS (work in any app)</h2>
+      <div class="row"><span>Next panel</span><kbd>Ctrl</kbd><kbd>S</kbd><kbd>K</kbd><a href="#">Change</a></div>
+      <div class="row"><span>Previous panel</span><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>←</kbd><a href="#">Change</a></div>
+      <div class="row"><span>Back to rotating</span><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>↓</kbd><a href="#">Change</a></div>
+      <div class="row"><span>Show Claude</span><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>C</kbd><a href="#">Change</a></div>
+      <div class="row"><span>Show media</span><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>M</kbd><a href="#">Change</a></div>
+      <div class="note">Change, then press the new keys together. The last key of a shortcut is swallowed, so "K" won't get typed.</div>
+    </section>
+    <section>
+      <h2>ASCII ART</h2>
+      <div class="row"><span>cat.txt</span><button>Open folder</button>&nbsp;<button class="primary">Show now</button></div>
+    </section>
+    <section style="border:0"><label><input type="checkbox" checked> Start with Windows</label> &nbsp; <label><input type="checkbox" checked> LED</label></section>
+  </div>
+</div>
+
+<div>
+  <h2>NEW MEDIA PANEL ON THE ESP32 (320×172, shown at 2×)</h2>
+  <div class="esp">
+    <div class="hdr"><span class="a">SPOTIFY</span><span class="b">PLAYING</span></div><div class="rule"></div>
+    <svg class="icon" viewBox="0 0 48 48"><circle cx="24" cy="24" r="23" fill="#1DB954"/>
+      <path d="M11 18c9-3 18-2 26 2M13 25c7-2 15-1.5 21 2M15 31.5c6-1.5 11-1 16 1.5" stroke="#111113" stroke-width="3.4" fill="none" stroke-linecap="round"/></svg>
+    <div class="ti">Song title, up to two lines then it cuts off…</div>
+    <div class="ar">Artist name</div>
+    <div class="prog"><i></i></div>
+    <div class="t" style="left:16px">1:23</div><div class="t" style="right:16px">3:41</div>
+  </div>
+  <h2 style="margin-top:40px">SAME PANEL, YOUTUBE IN A BROWSER</h2>
+  <div class="esp">
+    <div class="hdr"><span class="a">YOUTUBE</span><span class="b">PAUSED</span></div><div class="rule"></div>
+    <svg class="icon" viewBox="0 0 48 48"><rect x="2" y="9" width="44" height="30" rx="9" fill="#FF0000"/><path d="M20 17l11 7-11 7z" fill="#fff"/></svg>
+    <div class="ti">Video title from the browser tab</div>
+    <div class="ar">Channel name</div>
+    <div class="prog"><i style="width:24%"></i></div>
+    <div class="t" style="left:16px">16:26</div><div class="t" style="right:16px">1:07:46</div>
+  </div>
+  <p class="note" style="max-width:640px">Any app that shows up in Windows' media flyout works (Spotify, YouTube/Netflix/Twitch in any browser, VLC, Apple Music…). Known apps get their own icon; the rest get a simple play icon with the app's name. Progress counts smoothly between updates.</p>
+</div>
+</body></html>
