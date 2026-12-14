@@ -882,10 +882,15 @@ void loop() {
   pcLinkPoll();
   updateLed();
 
-  if (holdScreen >= 0 && holdUntil && millis() > holdUntil) holdScreen = -1;
+  if (holdScreen >= 0 && holdUntil && millis() > holdUntil) holdScreen = -1;   // timed jump is over
   bool held = holdScreen >= 0;
-  if (!held && (millis() - screenStart > screenDuration(currentScreen) || !screenAvailable(currentScreen)))
-    goScreen(stepScreen(currentScreen, 1));
+  if (!held) {
+    if (!autoRotate && currentScreen != homeScreen && screenAvailable(homeScreen))
+      goScreen(homeScreen);                         // rotation off: go back to the chosen panel
+    else if (!screenAvailable(currentScreen) ||
+             (autoRotate && millis() - screenStart > screenDuration(currentScreen)))
+      goScreen(stepScreen(currentScreen, 1));
+  }
   static int reported = -1;                         // tell the desktop app which panel is up
   if (currentScreen != reported) { reported = currentScreen; Serial.printf("DESK scr=%s\n", SCREEN_NAMES[currentScreen]); }
   gfx->setFont((const GFXfont *)NULL);  // original screens use the built-in font
