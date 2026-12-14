@@ -2,3 +2,4 @@ DeskCompanion/secrets.h
 __pycache__/
 agent/config.json
 agent/build/
+agent/agent.log
