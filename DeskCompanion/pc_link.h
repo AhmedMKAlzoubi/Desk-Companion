@@ -153,8 +153,11 @@ void handleMessage(const char *line) {
     int s = screenByName(name);
     if (s >= 0) {
       unsigned long hold = doc["hold"] | 0UL;
-      holdScreen = s; holdUntil = hold ? millis() + hold * 1000UL : 0;
-      if (!hold) homeScreen = s;      // pinned = the new panel to stay on
+      if (!autoRotate && !hold) {     // rotation off: this is now the panel to stay on
+        holdScreen = -1; homeScreen = s;
+      } else {                        // a timed jump, or (rotating) pinned until next/prev/auto
+        holdScreen = s; holdUntil = hold ? millis() + hold * 1000UL : 0;
+      }
       goScreen(s);
     } else if (!strcmp(name, "next") || !strcmp(name, "prev")) {
       holdScreen = -1;                // step, then keep rotating from there
@@ -174,6 +177,7 @@ void handleMessage(const char *line) {
     if (!doc["auto"].isNull() && (bool)(doc["auto"] | 1) != autoRotate) {
       autoRotate = doc["auto"] | 1; prefs.putBool("auto", autoRotate);
       homeScreen = currentScreen;      // stop = stay on what's showing now
+      holdScreen = -1;                 // either way, drop any pin from before
     }
   }
 }
