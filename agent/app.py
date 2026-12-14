@@ -10,6 +10,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
 from ctypes import wintypes
 from tkinter import ttk
@@ -165,7 +166,8 @@ class App:
             self.own_agent = False
         probe.close()
         if self.own_agent:
-            threading.Thread(target=self.run_agent, daemon=True).start()
+            self.agent_thread = threading.Thread(target=self.run_agent, daemon=True)
+            self.agent_thread.start()
 
         self.root = tk.Tk()
         self.root.title("Desk Companion")
@@ -187,15 +189,16 @@ class App:
         self.root.after(100, self.tick)
 
     def run_agent(self):
-        """The agent, with its output and any crash written to agent.log (the .exe has no console)."""
+        """The agent. If it ever stops, log why (agent.log), say so in the window, and start it again."""
         import traceback
-        log = open(os.path.join(agent.DATA, "agent.log"), "w", encoding="utf-8", buffering=1)
-        sys.stdout = sys.stderr = log
-        try:
-            agent.run(self.state)
-        except Exception:
-            traceback.print_exc()
-            self.state["error"] = True
+        while True:
+            try:
+                agent.run(self.state)
+            except BaseException:
+                traceback.print_exc()
+            self.state.update(error=True, link=None, screen="")
+            time.sleep(5)
+            self.state["error"] = False
 
     def listen_for_second_launch(self, sock):
         while True:
@@ -433,8 +436,8 @@ class App:
                 self.root.destroy()
                 return
         link = self.state.get("link")
-        if self.state.get("error"):
-            text, col = f"Agent stopped: see agent.log in {agent.DATA}", ROSE
+        if self.state.get("error") or (self.own_agent and not self.agent_thread.is_alive()):
+            text, col = f"Agent stopped, restarting (details in {agent.DATA}\\agent.log)", ROSE
         elif not self.own_agent:
             text, col = "Another agent is running (controls still work)", DIM
         elif link:
@@ -461,6 +464,14 @@ def main():
         one.sendto(b"show", ("127.0.0.1", APP_PORT))
         return
     agent.ensure_data()
+    # No console when installed: everything printed, and any crash in any thread, goes to agent.log
+    try:
+        log = open(os.path.join(agent.DATA, "agent.log"), "w", encoding="utf-8", buffering=1)
+    except OSError:
+        log = open(os.path.join(os.environ.get("TEMP", agent.DATA), "DeskCompanion-agent.log"), "w",
+                   encoding="utf-8", buffering=1)
+    if agent.FROZEN or sys.stdout is None:
+        sys.stdout = sys.stderr = log
     app = App()
     threading.Thread(target=app.listen_for_second_launch, args=(one,), daemon=True).start()
     app.root.mainloop()
