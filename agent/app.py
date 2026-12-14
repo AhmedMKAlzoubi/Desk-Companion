@@ -361,7 +361,7 @@ class App:
     def show_art(self):
         if self.art.get():
             with open(os.path.join(agent.ART_DIR, self.art.get()), encoding="utf-8") as f:
-                agent.send_control(agent.art_messages(f.read()) + [{"t": "show", "s": "art", "hold": 30}])
+                agent.send_control(agent.art_messages(f.read()) + [{"t": "show", "s": "art", "hold": 30 if self.auto.get() else 0}])
 
     def start_record(self, action):
         self.recording_for = action
