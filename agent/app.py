@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import tkinter as tk
 from ctypes import wintypes
 from tkinter import ttk
@@ -165,9 +166,6 @@ class App:
         except OSError:
             self.own_agent = False
         probe.close()
-        if self.own_agent:
-            self.agent_thread = threading.Thread(target=self.run_agent, daemon=True)
-            self.agent_thread.start()
 
         self.root = tk.Tk()
         self.root.title("Desk Companion")
@@ -186,11 +184,19 @@ class App:
         self.tray()
         if "--hidden" in sys.argv:
             self.root.withdraw()
+        # Start the agent last: two threads importing modules at once can break an import in the .exe
+        if self.own_agent:
+            for m in ("asyncio", "psutil", "serial", "serial.tools.list_ports", "winrt.windows.media.control"):
+                try:                                  # load what the agent imports lazily, here, first
+                    __import__(m)
+                except ImportError:
+                    pass
+            self.agent_thread = threading.Thread(target=self.run_agent, daemon=True)
+            self.agent_thread.start()
         self.root.after(100, self.tick)
 
     def run_agent(self):
         """The agent. If it ever stops, log why (agent.log), say so in the window, and start it again."""
-        import traceback
         while True:
             try:
                 agent.run(self.state)
