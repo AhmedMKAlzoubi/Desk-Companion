@@ -23,11 +23,12 @@ FONT, FONT_B, FONT_S, MONO = ("Segoe UI", 10), ("Segoe UI Semibold", 10), ("Sego
 PANELS = [("clock", "Clock"), ("weather", "Weather"), ("calendar", "Calendar"), ("claude", "Claude"),
           ("sys", "System"), ("media", "Media"), ("rib", "Ribbon"), ("art", "Art")]
 ROTATIONS = [(1, "Landscape"), (0, "Portrait"), (3, "Landscape ↻"), (2, "Portrait ↻")]
-ACTIONS = [("next", "Next panel"), ("prev", "Previous panel"), ("auto", "Back to rotating"),
+ACTIONS = [("next", "Next panel"), ("prev", "Previous panel"), ("pause", "Stop / start rotating"),
            ("claude", "Show Claude"), ("sys", "Show system"), ("media", "Show media"),
            ("rib", "Show Ribbon"), ("art", "Show art"), ("clock", "Show clock"), ("rotate", "Rotate 90°")]
-DEFAULT_KEYS = {"next": "ctrl+s+k", "prev": "ctrl+alt+left", "auto": "ctrl+alt+down",
+DEFAULT_KEYS = {"next": "ctrl+s+k", "prev": "ctrl+alt+left", "pause": "ctrl+alt+down",
                 "claude": "ctrl+alt+c", "media": "ctrl+alt+m"}
+APP_PORT = 47402   # single instance: a second launch asks the first one to show its window
 STARTUP_LNK = os.path.join(os.environ.get("APPDATA", ""), r"Microsoft\Windows\Start Menu\Programs\Startup",
                            "Desk Companion.lnk")
 
@@ -164,7 +165,7 @@ class App:
             self.own_agent = False
         probe.close()
         if self.own_agent:
-            threading.Thread(target=agent.run, args=(self.state,), daemon=True).start()
+            threading.Thread(target=self.run_agent, daemon=True).start()
 
         self.root = tk.Tk()
         self.root.title("Desk Companion")
@@ -184,6 +185,25 @@ class App:
         if "--hidden" in sys.argv:
             self.root.withdraw()
         self.root.after(100, self.tick)
+
+    def run_agent(self):
+        """The agent, with its output and any crash written to agent.log (the .exe has no console)."""
+        import traceback
+        log = open(os.path.join(agent.DATA, "agent.log"), "w", encoding="utf-8", buffering=1)
+        sys.stdout = sys.stderr = log
+        try:
+            agent.run(self.state)
+        except Exception:
+            traceback.print_exc()
+            self.state["error"] = True
+
+    def listen_for_second_launch(self, sock):
+        while True:
+            try:
+                sock.recv(16)
+                self.events.put(("show", None))
+            except OSError:
+                return
 
     # ------------------------------------------------ widgets
     def section(self, title=None, last=False):
@@ -237,6 +257,10 @@ class App:
             name.bind("<Button-1>", lambda e, k=key: self.do(k))
             self.chip_w[key] = box
         self.paint_chips()
+        self.auto = tk.BooleanVar(value=bool(self.cfg["auto_rotate"]))
+        tk.Checkbutton(s, text="Rotate through these panels  (off = stay on the one you pick)", variable=self.auto,
+                       command=self.toggle_auto, bg=PAPER, fg=INK, font=FONT, activebackground=PAPER,
+                       selectcolor="white").pack(anchor="w", pady=(8, 0))
 
         s = self.section("Orientation")
         seg = tk.Frame(s, bg=LINE, padx=1, pady=1)
@@ -276,7 +300,7 @@ class App:
         self.art = tk.StringVar(value=files[0] if files else "")
         ttk.Combobox(row, textvariable=self.art, values=files, width=18, state="readonly").pack(side="left")
         self.button(row, "Show now", self.show_art, primary=True).pack(side="right")
-        self.button(row, "Open folder", lambda: os.startfile(os.path.join(agent.HERE, "art"))).pack(side="right", padx=6)
+        self.button(row, "Open folder", lambda: os.startfile(agent.ART_DIR)).pack(side="right", padx=6)
 
         s = self.section(last=True)
         self.autostart = tk.BooleanVar(value=os.path.exists(STARTUP_LNK))
@@ -308,8 +332,16 @@ class App:
     def do(self, action):
         if action == "rotate":
             self.set_rotation({1: 0, 0: 3, 3: 2, 2: 1}[self.rot])   # turn 90 degrees each press
-        else:
-            agent.send_control([{"t": "show", "s": action, "hold": 0 if action in ("next", "prev", "auto") else 20}])
+        elif action == "pause":
+            self.auto.set(not self.auto.get())
+            self.toggle_auto()
+        else:   # rotating: show it for 20 s, then carry on. Not rotating: it becomes the panel to stay on
+            hold = 20 if self.auto.get() and action not in ("next", "prev", "auto") else 0
+            agent.send_control([{"t": "show", "s": action, "hold": hold}])
+
+    def toggle_auto(self):
+        agent.save_config({"auto_rotate": self.auto.get()})
+        agent.send_control([{"t": "cfg", "auto": int(self.auto.get())}])
 
     def toggle_panel(self, key):
         self.on_panels ^= {key}
@@ -328,7 +360,7 @@ class App:
 
     def show_art(self):
         if self.art.get():
-            with open(os.path.join(agent.HERE, "art", self.art.get()), encoding="utf-8") as f:
+            with open(os.path.join(agent.ART_DIR, self.art.get()), encoding="utf-8") as f:
                 agent.send_control(agent.art_messages(f.read()) + [{"t": "show", "s": "art", "hold": 30}])
 
     def start_record(self, action):
@@ -352,13 +384,16 @@ class App:
 
     def toggle_autostart(self):
         if self.autostart.get():
-            pyw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+            if agent.FROZEN:                          # installed: Desk Companion.exe --hidden
+                target, args = sys.executable, "--hidden"
+            else:                                     # from source: pythonw app.py --hidden
+                target = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+                args = f'"{os.path.abspath(__file__)}" --hidden'
             ps = ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:LNK);"
-                  "$s.TargetPath=$env:PYW;$s.Arguments='\"' + $env:APP + '\" --hidden';"
-                  "$s.WorkingDirectory=$env:DIR;$s.Save()")
+                  "$s.TargetPath=$env:TARGET;$s.Arguments=$env:ARGS;$s.WorkingDirectory=$env:DIR;$s.Save()")
             subprocess.run(["powershell", "-NoProfile", "-Command", ps], creationflags=0x08000000,
-                           env={**os.environ, "LNK": STARTUP_LNK, "PYW": pyw, "APP": os.path.abspath(__file__),
-                                "DIR": agent.HERE})
+                           env={**os.environ, "LNK": STARTUP_LNK, "TARGET": target, "ARGS": args,
+                                "DIR": os.path.dirname(target)})
         elif os.path.exists(STARTUP_LNK):
             os.remove(STARTUP_LNK)
         self.autostart.set(os.path.exists(STARTUP_LNK))
@@ -374,6 +409,7 @@ class App:
             pystray.MenuItem("Open", lambda: self.events.put(("show", None)), default=True),
             pystray.MenuItem("Next panel", lambda: self.events.put(("action", "next"))),
             pystray.MenuItem("Previous panel", lambda: self.events.put(("action", "prev"))),
+            pystray.MenuItem("Stop / start rotating", lambda: self.events.put(("action", "pause"))),
             pystray.MenuItem("Quit", lambda: self.events.put(("quit", None))))
         self.icon = pystray.Icon("desk_companion", img, "Desk Companion", menu)
         self.icon.run_detached()
@@ -397,7 +433,9 @@ class App:
                 self.root.destroy()
                 return
         link = self.state.get("link")
-        if not self.own_agent:
+        if self.state.get("error"):
+            text, col = f"Agent stopped: see agent.log in {agent.DATA}", ROSE
+        elif not self.own_agent:
             text, col = "Another agent is running (controls still work)", DIM
         elif link:
             text, col = ("Connected over USB" if link.startswith("USB") else "Connected over WiFi"), ROSE
@@ -415,5 +453,18 @@ class App:
         self.root.after(300, self.tick)
 
 
+def main():
+    one = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        one.bind(("127.0.0.1", APP_PORT))
+    except OSError:                                   # already running: bring that window up instead
+        one.sendto(b"show", ("127.0.0.1", APP_PORT))
+        return
+    agent.ensure_data()
+    app = App()
+    threading.Thread(target=app.listen_for_second_launch, args=(one,), daemon=True).start()
+    app.root.mainloop()
+
+
 if __name__ == "__main__":
-    App().root.mainloop()
+    main()

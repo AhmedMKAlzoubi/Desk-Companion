@@ -72,15 +72,27 @@ cd agent
 python -m pip install -r requirements.txt
 ```
 
-Then double-click **`agent/Desk Companion.cmd`** (or run `pythonw app.py`). It runs the agent, sits in the tray (closing the window hides it; Quit is in the tray menu), and lets you:
+**Install it as a normal program** (once, and again after you change the code):
+
+```powershell
+python -m pip install pyinstaller
+python install.py
+```
+
+That builds `Desk Companion.exe`, installs it to `%LOCALAPPDATA%\Programs\Desk Companion`, and puts a **Desk Companion** shortcut on your Desktop and in the Start menu. Its settings, your art and `agent.log` (if something goes wrong) live in `%APPDATA%\DeskCompanion`. Opening it a second time just brings the window back.
+
+From source instead: double-click `agent/Desk Companion.cmd` (or `pythonw app.py`).
+
+The app runs the agent, sits in the tray (closing the window hides it; Quit is in the tray menu), and lets you:
 
 - step to the **next / previous panel**, or click a panel's name to jump to it (it stays 20 s, then rotation carries on);
-- pick which **panels rotate**, the **orientation**, the **LED**;
+- pick which **panels rotate**, or **stop rotating** entirely (untick "Rotate through these panels"): the screen then stays on the panel you pick with Next / Prev, a shortcut or a click. Timed jumps (task finished, new song, reminder due) still happen and then go back to your panel;
+- the **orientation** and the **LED**;
 - send **ASCII art** from `agent/art/`;
-- set **global shortcuts** (they work in any app): click **Change**, press the keys together, let go. Defaults: next panel **Ctrl+S+K**, previous **Ctrl+Alt+←**, back to rotating **Ctrl+Alt+↓**, Claude **Ctrl+Alt+C**, media **Ctrl+Alt+M**. Any combination works, including two ordinary keys plus modifiers. The last key of a shortcut is swallowed, so the K in Ctrl+S+K isn't typed, but the keys before it still reach the app you're in (Ctrl+S will still save). If that bothers you, pick a combo like Ctrl+Alt+→;
+- set **global shortcuts** (they work in any app): click **Change**, press the keys together, let go. Defaults: next panel **Ctrl+S+K**, previous **Ctrl+Alt+←**, stop / start rotating **Ctrl+Alt+↓**, Claude **Ctrl+Alt+C**, media **Ctrl+Alt+M**. Any combination works, including two ordinary keys plus modifiers. The last key of a shortcut is swallowed, so the K in Ctrl+S+K isn't typed, but the keys before it still reach the app you're in (Ctrl+S will still save). If that bothers you, pick a combo like Ctrl+Alt+→;
 - turn on **Start with Windows** (adds a shortcut to your Startup folder; it starts hidden in the tray).
 
-Shortcuts and settings are saved in `agent/config.json`. Over USB the app also shows which panel the board is on.
+Shortcuts and settings are saved in `config.json` (in `%APPDATA%\DeskCompanion` for the installed app, `agent/` from source). Over USB the app also shows which panel the board is on.
 
 The agent also runs on its own without the window: `python desk_agent.py`.
 
@@ -120,6 +132,8 @@ Drop your own `.txt` files into `agent/art/`. With `"art": "random"` the art scr
 Test the agent's parsing without a board: `python agent/test_agent.py`.
 
 ## 3. Print the pod and a mount
+
+**Sending it to someone with a printer:** give them the STLs and [`case/PRINTING.md`](case/PRINTING.md) (what to print, which way up, which material). Because the clip gaps are guesses, `case/out/sizes/` has each clip in four thicknesses (laptop 5.5–7.0 mm, monitor 7.0–8.5 mm): print all of them and keep the one that grips.
 
 Files are in `case/out/` (STL to print, STEP to edit, PNG previews). Everything comes from `case/desk_pod.py`; change a number at the top and rerun:
 
@@ -174,6 +188,7 @@ Desk-Companion/
 │   └── secrets.example.h     # copy to secrets.h (git-ignored)
 ├── agent/
 │   ├── app.py                # desktop app: tray, controls, global shortcuts
+│   ├── install.py            # builds Desk Companion.exe, installs it, adds shortcuts
 │   ├── Desk Companion.cmd    # double-click to start the app
 │   ├── desk_agent.py         # laptop agent + art/show/rotate commands
 │   ├── test_agent.py

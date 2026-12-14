@@ -47,6 +47,8 @@ DISPLAYS = {
     "laptop":  {"T": 6.0, "front_reach": 4.0},   # HP Omen 16 lid (est.)
     "monitor": {"T": 7.5, "front_reach": 3.0},   # ASUS VA249HG side edge (est.)
 }
+# Unmeasured screens: also export each clip in a few thicknesses; keep the one that grips
+CLIP_VARIANTS = {"laptop": [5.5, 6.0, 6.5, 7.0], "monitor": [7.0, 7.5, 8.0, 8.5]}
 CLIP_H = 30.0         # clip height along the display edge
 CLIP_WALL = 2.4
 BACK_REACH = 18.0     # how far the back finger reaches behind the display
@@ -181,7 +183,7 @@ def test_fit():
 
 # ---------------------------------------------------------------- export
 def export(shape, name):
-    os.makedirs(OUT, exist_ok=True)
+    os.makedirs(os.path.dirname(os.path.join(OUT, name)), exist_ok=True)
     mesh = MeshPart.meshFromShape(Shape=shape, LinearDeflection=0.02, AngularDeflection=0.15)
     mesh.write(os.path.join(OUT, name + ".stl"))
     shape.exportStep(os.path.join(OUT, name + ".step"))
@@ -238,6 +240,8 @@ def main():
     for name, d in DISPLAYS.items():
         c, xc, pf = clip(d["T"], d["front_reach"])
         export(c, f"mount_clip_{name}")
+        for t in CLIP_VARIANTS.get(name, []):
+            export(clip(t, d["front_reach"])[0], f"sizes/mount_clip_{name}_{t:.1f}mm")
         if name != "laptop":
             continue
         # assembled previews: pod flipped (front facing +Z) and placed on the plate

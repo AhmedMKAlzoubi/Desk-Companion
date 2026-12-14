@@ -20,7 +20,9 @@
      {"t":"show","s":"next"} / "prev"          (step through the rotation)
      {"t":"show","s":"auto"}                   (back to rotating)
    The board answers on USB with "DESK scr=<name>" whenever the panel changes.
-     {"t":"cfg","rot":1,"scr":"clock,weather,calendar,claude,sys,media,rib,art","led":1}
+     {"t":"cfg","rot":1,"scr":"clock,weather,calendar,claude,sys,media,rib,art","led":1,"auto":1}
+       auto 0 = stop rotating: stay on the chosen panel. Timed jumps (task done,
+       new track...) then return to it; panels with nothing to show are still skipped.
    ============================================================ */
 #pragma once
 #include <ArduinoJson.h>
@@ -65,6 +67,8 @@ int      dispRot   = 1;            // 0/2 portrait, 1/3 landscape
 uint32_t scrMask   = 0xFFFFFFFF;   // which screens are in the rotation
 bool     ledOn     = true;
 int      holdScreen = -1; unsigned long holdUntil = 0;  // 0 = hold forever
+bool     autoRotate = true;
+int      homeScreen = SCR_CLOCK;   // with autoRotate off: the panel to stay on
 
 WiFiUDP  udp;
 Preferences prefs;
@@ -150,10 +154,12 @@ void handleMessage(const char *line) {
     if (s >= 0) {
       unsigned long hold = doc["hold"] | 0UL;
       holdScreen = s; holdUntil = hold ? millis() + hold * 1000UL : 0;
+      if (!hold) homeScreen = s;      // pinned = the new panel to stay on
       goScreen(s);
     } else if (!strcmp(name, "next") || !strcmp(name, "prev")) {
       holdScreen = -1;                // step, then keep rotating from there
       goScreen(stepScreen(currentScreen, name[0] == 'n' ? 1 : -1));
+      homeScreen = currentScreen;
     } else holdScreen = -1;           // "auto" = back to rotation
   } else if (!strcmp(t, "cfg")) {
     if (doc["rot"].is<int>() && (doc["rot"].as<int>() & 3) != dispRot) {
@@ -165,6 +171,10 @@ void handleMessage(const char *line) {
       if (m) { scrMask = m; prefs.putUInt("scr", m); }
     }
     if (!doc["led"].isNull()) ledOn = doc["led"] | 1;
+    if (!doc["auto"].isNull() && (bool)(doc["auto"] | 1) != autoRotate) {
+      autoRotate = doc["auto"] | 1; prefs.putBool("auto", autoRotate);
+      homeScreen = currentScreen;      // stop = stay on what's showing now
+    }
   }
 }
 
@@ -178,6 +188,7 @@ void feedByte(char c) {
 void pcLinkBegin() {
   prefs.begin("desk", false);
   scrMask = prefs.getUInt("scr", 0xFFFFFFFF);
+  autoRotate = prefs.getBool("auto", true);
   if (WiFi.status() == WL_CONNECTED) {
     udp.begin(PC_UDP_PORT);
     MDNS.begin("deskcompanion");       // agent can use deskcompanion.local

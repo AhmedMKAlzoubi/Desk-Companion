@@ -24,7 +24,20 @@ import urllib.request
 from datetime import datetime, timedelta
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+FROZEN = getattr(sys, "frozen", False)          # running as the installed Desk Companion.exe
+# Settings + art: next to the scripts when run from source, in %APPDATA% when installed
+DATA = os.path.join(os.environ.get("APPDATA", HERE), "DeskCompanion") if FROZEN else HERE
+ART_DIR = os.path.join(DATA, "art")
 CONTROL_PORT = 47401  # local only: CLI -> running agent
+
+
+def ensure_data():
+    """First run of the installed app: create the data folder and copy in the sample art."""
+    if os.path.isdir(ART_DIR):
+        return
+    import shutil
+    os.makedirs(DATA, exist_ok=True)
+    shutil.copytree(os.path.join(getattr(sys, "_MEIPASS", HERE), "art"), ART_DIR)
 
 DEFAULTS = {
     "transport": "auto",            # auto (USB if plugged in, else WiFi) | usb | wifi
@@ -33,6 +46,7 @@ DEFAULTS = {
     "rotation": 1,                  # 0/2 portrait, 1/3 landscape
     "screens": ["clock", "weather", "calendar", "claude", "sys", "media", "rib", "art"],
     "led": True,
+    "auto_rotate": True,            # false = stay on one panel (next/prev or a shortcut changes it)
     "interval_s": 1.0,
     "claude_projects": "~/.claude/projects",
     "claude_active_hours": 2,       # hide the Claude screen after this long without activity
@@ -49,7 +63,7 @@ DEFAULTS = {
 
 def load_config():
     cfg = dict(DEFAULTS)
-    path = os.path.join(HERE, "config.json")
+    path = os.path.join(DATA, "config.json")
     if os.path.exists(path):
         with open(path, encoding="utf-8") as f:
             cfg.update(json.load(f))
@@ -428,7 +442,7 @@ def art_messages(text, chunk=8):
 
 
 def art_files():
-    return sorted(glob.glob(os.path.join(HERE, "art", "*.txt")))
+    return sorted(glob.glob(os.path.join(ART_DIR, "*.txt")))
 
 
 # ---------------------------------------------------------------- transport
@@ -517,7 +531,8 @@ def run(state=None):
     ctl = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     ctl.bind(("127.0.0.1", CONTROL_PORT))
     ctl.setblocking(False)
-    cfg_msg = {"t": "cfg", "rot": cfg["rotation"], "scr": ",".join(cfg["screens"]), "led": int(cfg["led"])}
+    cfg_msg = {"t": "cfg", "rot": cfg["rotation"], "scr": ",".join(cfg["screens"]), "led": int(cfg["led"]),
+               "auto": int(cfg["auto_rotate"])}
     last_cfg = last_art = 0
     art_msgs = []
     prev_state, prev_due, prev_track = None, set(), None
@@ -539,7 +554,7 @@ def run(state=None):
         files = art_files()
         if files and now - last_art > cfg["art_change_min"] * 60:
             name = cfg["art"]
-            f = random.choice(files) if name == "random" else os.path.join(HERE, "art", name)
+            f = random.choice(files) if name == "random" else os.path.join(ART_DIR, name)
             if os.path.exists(f):
                 with open(f, encoding="utf-8") as fh:
                     art_msgs = art_messages(fh.read())
@@ -603,7 +618,7 @@ def cli(argv):
         if arg == "-":
             text = sys.stdin.read()
         else:
-            path = arg if os.path.exists(arg) else os.path.join(HERE, "art", arg)
+            path = arg if os.path.exists(arg) else os.path.join(ART_DIR, arg)
             with open(path, encoding="utf-8") as f:
                 text = f.read()
         msgs = art_messages(text) + [{"t": "show", "s": "art", "hold": hold}]
@@ -627,7 +642,7 @@ def send_control(msgs):
 
 def save_config(changes):
     """Merge `changes` into config.json (only keys that differ from the defaults are kept)."""
-    path = os.path.join(HERE, "config.json")
+    path = os.path.join(DATA, "config.json")
     cur = {}
     if os.path.exists(path):
         with open(path, encoding="utf-8") as f:
