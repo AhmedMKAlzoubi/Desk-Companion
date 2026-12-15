@@ -73,9 +73,21 @@ def test_media_kind():
     assert media_kind("vlc.exe", "a", []) == ("other", "VLC")
 
 
+
+def test_lyrics():
+    from desk_agent import parse_lrc, lyric_at, tail
+    lines = parse_lrc("[ar:x]\n[00:01.00] one\n[00:04.50][01:00.00] two\n[00:08.00]\n")
+    assert lines == [(1.0, "one"), (4.5, "two"), (8.0, ""), (60.0, "two")]
+    assert lyric_at(lines, 0.5) == ("", "one", 0.5)
+    assert lyric_at(lines, 5) == ("two", "", 3.0)        # "" = instrumental gap next
+    assert lyric_at(lines, 61) == ("two", "", -1)
+    assert tail("so much said before the words you can see now", 20) == "you can see now"
+
+
 if __name__ == "__main__":
     test_transcript()
     test_ribbon()
     test_text()
     test_media_kind()
+    test_lyrics()
     print("ok")

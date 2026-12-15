@@ -18,8 +18,10 @@ import re
 import socket
 import subprocess
 import sys
+import threading
 import time
 import unicodedata
+import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta
 
@@ -58,6 +60,7 @@ DEFAULTS = {
     "art_change_min": 10,
     "media_show_on_change_s": 8,    # jump to Media for a few seconds when a new track starts (0 = off)
     "media_paused_hide_min": 5,     # drop the Media panel after this long paused
+    "lyrics": True,                 # synced lyrics (lrclib.net) for music, Windows Live Captions for the rest
 }
 
 
@@ -331,7 +334,8 @@ def media_kind(aumid, title, titles):
 
 class MediaWatcher:
     def __init__(self, cfg):
-        self.hide_after = cfg["media_paused_hide_min"] * 60
+        self.cfg, self.hide_after = cfg, cfg["media_paused_hide_min"] * 60
+        self.lyrics, self.captions = Lyrics(), LiveCaptions()
         self.mgr, self.paused_since, self.key = None, None, None
         try:
             import asyncio
@@ -375,9 +379,120 @@ class MediaWatcher:
         self.key = key
         kind, name = media_kind(s.source_app_user_model_id, props.title or "", window_titles())
         on = playing or (self.paused_since is not None and now - self.paused_since < self.hide_after)
-        return {"t": "media", "on": int(bool(on and props.title)), "app": kind, "name": clean(name, 20),
-                "ti": clean(props.title, 90), "ar": clean(props.artist or props.album_title, 60),
-                "pos": round(pos, 1), "dur": round(dur, 1), "play": int(playing)}
+        msg = {"t": "media", "on": int(bool(on and props.title)), "app": kind, "name": clean(name, 20),
+               "ti": clean(props.title, 90), "ar": clean(props.artist or props.album_title, 60),
+               "pos": round(pos, 1), "dur": round(dur, 1), "play": int(playing)}
+        if self.cfg["lyrics"] and msg["on"]:
+            # music apps: synced lyrics. Videos in the browser (and anything else): Live Captions, if open
+            lines = (self.lyrics.lines(props.title, props.artist, dur)
+                     if kind in ("spotify", "other") and props.artist and dur else None)
+            if lines:
+                cur, nxt, wait = lyric_at(lines, pos + 0.3)
+                msg.update(ly=[clean(cur, 120), clean(nxt, 120)], lyn=round(wait, 2))
+            else:
+                cap = self.captions.text()
+                if cap:
+                    msg.update(ly=[clean(tail(cap, 110), 120)], lyc=1)
+        return msg
+
+
+# ---------------------------------------------------------------- lyrics + captions
+def parse_lrc(text):
+    """'[01:02.50] words' lines -> sorted [(62.5, 'words'), ...]"""
+    out = []
+    for line in (text or "").splitlines():
+        tags = re.findall(r"\[(\d+):(\d+(?:\.\d+)?)\]", line)
+        words = re.sub(r"\[[^\]]*\]", "", line).strip()
+        out += [(int(m) * 60 + float(sec), words) for m, sec in tags]
+    return sorted(out)
+
+
+def lyric_at(lines, pos):
+    """(current line, next line, seconds until the next line) at `pos` seconds into the song."""
+    i = -1
+    for k, (t, _) in enumerate(lines):
+        if t <= pos:
+            i = k
+    cur = lines[i][1] if i >= 0 else ""
+    if i + 1 < len(lines):
+        return cur, lines[i + 1][1], lines[i + 1][0] - pos
+    return cur, "", -1
+
+
+class Lyrics:
+    """Synced lyrics from LRCLIB (free, no account). Only the song title, artist and length are sent."""
+    API = "https://lrclib.net/api/"
+
+    def __init__(self):
+        self.cache, self.busy = {}, set()
+
+    def _get(self, path, params):
+        req = urllib.request.Request(self.API + path + "?" + urllib.parse.urlencode(params),
+                                     headers={"User-Agent": "DeskCompanion/1.0"})
+        with urllib.request.urlopen(req, timeout=8) as r:
+            return json.load(r)
+
+    def _fetch(self, key, ti, ar, dur):
+        found = []
+        try:
+            try:
+                hit = self._get("get", {"track_name": ti, "artist_name": ar, "duration": round(dur)})
+            except urllib.error.HTTPError:          # 404: no exact match, look for a close one
+                hits = self._get("search", {"track_name": ti, "artist_name": ar})
+                hit = next((h for h in hits if h.get("syncedLyrics") and
+                            (not dur or abs((h.get("duration") or 0) - dur) <= 5)), {})
+            found = parse_lrc(hit.get("syncedLyrics"))
+        except (OSError, ValueError):
+            self.busy.discard(key)                  # network trouble: try again later
+            return
+        self.cache[key] = found                     # [] = none for this song, don't ask again
+        self.busy.discard(key)
+
+    def lines(self, ti, ar, dur):
+        key = (ti, ar)
+        if key not in self.cache and key not in self.busy:
+            self.busy.add(key)
+            threading.Thread(target=self._fetch, args=(key, ti, ar, dur), daemon=True).start()
+        return self.cache.get(key)
+
+
+class LiveCaptions:
+    """Text from Windows 11 Live Captions (Win+Ctrl+L), read through UI Automation."""
+
+    def __init__(self):
+        self.uia = self.el = self.hwnd = None
+
+    def text(self):
+        import ctypes
+        hwnd = ctypes.windll.user32.FindWindowW("LiveCaptionsDesktopWindow", None)
+        if not hwnd:
+            self.el = None
+            return ""
+        try:
+            if self.uia is None:
+                import comtypes
+                import comtypes.client
+                comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
+                comtypes.client.GetModule("UIAutomationCore.dll")
+                from comtypes.gen import UIAutomationClient as U
+                self.U, self.uia = U, comtypes.client.CreateObject(U.CUIAutomation, interface=U.IUIAutomation)
+            if self.el is None or hwnd != self.hwnd:
+                cond = self.uia.CreatePropertyCondition(self.U.UIA_AutomationIdPropertyId, "CaptionsTextBlock")
+                self.el = self.uia.ElementFromHandle(hwnd).FindFirst(self.U.TreeScope_Descendants, cond)
+                self.hwnd = hwnd
+            return (self.el.CurrentName or "") if self.el else ""
+        except (ImportError, OSError):
+            self.el = None
+            return ""
+
+
+def tail(text, n):
+    """The last ~n characters of running captions, starting at a word."""
+    text = " ".join(text.split())
+    if len(text) <= n:
+        return text
+    cut = text[-n:]
+    return cut[cut.find(" ") + 1:] if " " in cut else cut
 
 
 # ---------------------------------------------------------------- Ribbon
@@ -592,11 +707,13 @@ def run(state=None):
                 msgs = [json.loads(l) for l in data.decode("utf-8").splitlines()]
             except ValueError:
                 continue
-            out += msgs
+            out += [m for m in msgs if m.get("t") != "set"]
             arts = [m for m in msgs if m.get("t") == "art"]
             if arts:
                 art_msgs, last_art = arts, now   # CLI art stays until art_change_min passes
             for m in msgs:
+                if m.get("t") == "set":              # agent settings from the app (not for the board)
+                    cfg.update({k: v for k, v in m.items() if k != "t"})
                 if m.get("t") == "cfg":
                     cfg_msg.update({k: v for k, v in m.items() if k != "t"})  # periodic cfg keeps it
         for m in out:

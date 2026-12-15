@@ -61,6 +61,7 @@ int ribDueN = 0, ribUpN = 0; unsigned long ribRx = 0;
 String artLines[ART_MAX_LINES]; int artN = 0;
 struct {
   bool on = false, play = false; String app, name, ti, ar; float pos = 0, dur = 0; unsigned long rx = 0;
+  String ly, ly2; float lyn = -1; bool lyc = false;   // lyric line + next (switch in lyn s) / captions
 } md;
 
 int      dispRot   = 1;            // 0/2 portrait, 1/3 landscape
@@ -148,6 +149,7 @@ void handleMessage(const char *line) {
     md.on = doc["on"] | 0; md.play = doc["play"] | 0;
     md.app = doc["app"] | "other"; md.name = doc["name"] | ""; md.ti = doc["ti"] | ""; md.ar = doc["ar"] | "";
     md.pos = doc["pos"] | 0.0f; md.dur = doc["dur"] | 0.0f; md.rx = millis();
+    md.ly = doc["ly"][0] | ""; md.ly2 = doc["ly"][1] | ""; md.lyn = doc["lyn"] | -1.0f; md.lyc = doc["lyc"] | 0;
   } else if (!strcmp(t, "show")) {
     const char *name = doc["s"] | "";
     int s = screenByName(name);
@@ -476,8 +478,30 @@ void drawMediaFrame() {
   float pos = md.pos + (md.play ? (millis() - md.rx) / 1000.0f : 0);
   if (md.dur > 0 && pos > md.dur) pos = md.dur;
 
+  /* lyrics: the next line takes over on time, between messages */
+  String cur = md.ly, nxt = md.ly2;
+  if (md.lyn >= 0 && md.play && millis() - md.rx > md.lyn * 1000) { cur = nxt; nxt = ""; }
+  bool words = md.ly.length() || md.ly2.length();
+
   int y;
-  if (land) {
+  if (words) {                        // small title row, the words get the space
+    if (land) {
+      mediaIcon(md.app, 8 + 10, 38, 20);
+      txt(md.ti, 34, 43, u8g2_font_helvB10_tf, P_DIM, 0, W - 42);
+      y = 72;
+    } else {
+      mediaIcon(md.app, W / 2, 50, 40);
+      y = wrap(md.ti, 8, 94, W - 16, 15, 2, u8g2_font_helvB10_tf, P_DIM);
+      y += 24;
+    }
+    if (md.lyc) {                     // captions: one running block of the latest words
+      wrap(cur, 8, y - 4, W - 16, 17, land ? 4 : 8, u8g2_font_helvB12_tf, P_TEXT);
+    } else {
+      y = wrap(cur.length() ? cur : String("..."), 8, y, W - 16, 19, land ? 2 : 4, u8g2_font_helvB14_tf,
+               cur.length() ? P_TEXT : P_DIM);
+      wrap(nxt, 8, y + 2, W - 16, 14, land ? 1 : 3, u8g2_font_helvR10_tf, P_DIM);
+    }
+  } else if (land) {
     mediaIcon(md.app, 8 + 24, 32 + 24, 48);
     y = wrap(md.ti, 68, 44, W - 76, 16, 2, u8g2_font_helvB12_tf, P_TEXT);
     txt(md.ar, 68, y + 2, u8g2_font_helvR10_tf, P_DIM, 0, W - 76);
