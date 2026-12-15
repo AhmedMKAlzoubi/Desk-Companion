@@ -301,9 +301,9 @@ String fmtTok(double n) {
 
 void header(const char *name, const String &right, uint16_t rightCol) {
   int W = gfx->width();
-  txt(name, 8, 14, u8g2_font_helvB08_tf, P_ROSE);
-  txt(right, W - 8, 14, u8g2_font_helvB08_tf, rightCol, 2);
-  gfx->drawFastHLine(8, 20, W - 16, P_LINE);
+  txt(name, 8, 15, u8g2_font_helvB10_tf, P_ROSE);
+  txt(right, W - 8, 15, u8g2_font_helvB10_tf, rightCol, 2);
+  gfx->drawFastHLine(8, 21, W - 16, P_LINE);
 }
 
 void waitingFor(const char *what) {
@@ -343,30 +343,30 @@ void drawClaudeFrame() {
   double val[3] = {cl.out, cl.ctx, cl.tot};
   int lx = land ? W - 120 : 8;
   for (int i = 0; i < 3; i++) {
-    int ty = tokY + i * 13;
-    txt(lab[i], lx, ty, u8g2_font_helvR08_tf, P_DIM);
-    txt(fmtTok(val[i]), tokX, ty, u8g2_font_helvB08_tf, P_TEXT, 2);
+    int ty = tokY + i * 15;
+    txt(lab[i], lx, ty, u8g2_font_helvR10_tf, P_DIM);
+    txt(fmtTok(val[i]), tokX, ty, u8g2_font_helvB10_tf, P_TEXT, 2);
   }
 
   /* plan progress */
-  int py = land ? H - 34 : tokY + 50;
+  int py = land ? H - 40 : tokY + 56;
   float frac = cl.pt ? (float)cl.pd / cl.pt : 0;
   bar(8, py, W - 16, 4, frac, P_ROSE);
   String prog = cl.pt ? String(cl.pd) + "/" + String(cl.pt) : String("");
-  txt(prog, W - 8, py + 17, u8g2_font_helvB08_tf, P_TEXT, 2);
+  txt(prog, W - 8, py + 17, u8g2_font_helvB10_tf, P_TEXT, 2);
   int progW = cl.pt ? textW(prog) + 10 : 0;
-  if (land) txt(cl.step, 8, py + 17, u8g2_font_helvR08_tf, P_TEXT, 0, W - 16 - progW);
-  else      wrap(cl.step, 8, py + 17, W - 16 - progW, 12, 3, u8g2_font_helvR08_tf, P_TEXT);
+  if (land) txt(cl.step, 8, py + 17, u8g2_font_helvR10_tf, P_TEXT, 0, W - 16 - progW);
+  else      wrap(cl.step, 8, py + 17, W - 16 - progW, 14, 3, u8g2_font_helvR10_tf, P_TEXT);
 
   if (cl.tool.length() && cl.st != "done")
-    txt("> " + cl.tool, 8, H - 6, u8g2_font_helvR08_tf, P_DIM, 0, W - 16);
+    txt("> " + cl.tool, 8, H - 6, u8g2_font_helvR10_tf, P_DIM, 0, W - 16);
 }
 
 /* ============================================================
    SCREEN: CPU / GPU / RAM
    ============================================================ */
 void gauge(int x, int y, int w, int h, const char *name, float util, float temp, const String &sub) {
-  txt(name, x, y + 10, u8g2_font_helvB08_tf, P_DIM);
+  txt(name, x, y + 11, u8g2_font_helvB10_tf, P_DIM);
   if (temp >= 0) {
     char tb[12]; snprintf(tb, sizeof tb, "%.0f\xC2\xB0" "C", temp);   // UTF-8 degree sign
     txt(tb, x + w, y + 10, u8g2_font_helvB10_tf, temp >= 85 ? P_ROSE : P_TEXT, 2);
@@ -377,7 +377,7 @@ void gauge(int x, int y, int w, int h, const char *name, float util, float temp,
   int uw = textW(u);
   txt("%", x + uw + 3, y + 42, u8g2_font_helvB10_tf, P_DIM);
   bar(x, y + h - 22, w, 4, util / 100.0f, util >= 90 ? P_ROSE : P_TEXT);
-  txt(sub, x, y + h - 6, u8g2_font_helvR08_tf, P_DIM, 0, w);
+  txt(sub, x, y + h - 6, u8g2_font_helvR10_tf, P_DIM, 0, w);
 }
 
 void drawSysFrame() {
@@ -408,13 +408,13 @@ void drawRibbonFrame() {
   gfx->fillScreen(P_BG);
   header("RIBBON", ribDueN ? String(ribDueN) + " DUE" : String("UP NEXT"), ribDueN ? P_ROSE : P_DIM);
   if (!fresh(ribRx)) { waitingFor("Waiting for PC..."); return; }
-  int y = 38, row = 22, tw = 56;
+  int y = 40, row = 22, tw = 66;
   for (int pass = 0; pass < 2; pass++) {
     RibItem *it = pass ? ribUp : ribDue; int n = pass ? ribUpN : ribDueN;
     for (int i = 0; i < n && y < H - 4; i++, y += row) {
       uint16_t c = pass ? P_TEXT : P_ROSE;
       if (!pass) gfx->fillCircle(11, y - 4, 3, P_ROSE);
-      txt(it[i].w, pass ? 8 : 18, y, u8g2_font_helvB08_tf, pass ? P_DIM : P_ROSE, 0, tw - 10);
+      txt(it[i].w, pass ? 8 : 18, y, u8g2_font_helvB10_tf, pass ? P_DIM : P_ROSE, 0, tw - 10);
       txt(it[i].x, 8 + tw, y, u8g2_font_helvR10_tf, c, 0, W - 16 - tw);
     }
     if (!pass && ribDueN && ribUpN) { gfx->drawFastHLine(8, y - row + 8, W - 16, P_LINE); y += 4; }
@@ -489,10 +489,10 @@ void drawMediaFrame() {
   int by = H - 30;
   if (md.dur > 0) {
     bar(8, by, W - 16, 4, pos / md.dur, P_TEXT);
-    txt(fmtTime(pos), 8, by + 18, u8g2_font_helvB08_tf, P_DIM);
-    txt(fmtTime(md.dur), W - 8, by + 18, u8g2_font_helvB08_tf, P_DIM, 2);
+    txt(fmtTime(pos), 8, by + 18, u8g2_font_helvB10_tf, P_DIM);
+    txt(fmtTime(md.dur), W - 8, by + 18, u8g2_font_helvB10_tf, P_DIM, 2);
   } else {
-    txt(fmtTime(pos), 8, by + 18, u8g2_font_helvB08_tf, P_DIM);   // live stream: no length
+    txt(fmtTime(pos), 8, by + 18, u8g2_font_helvB10_tf, P_DIM);   // live stream: no length
   }
 }
 
