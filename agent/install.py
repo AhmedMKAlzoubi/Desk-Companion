@@ -41,9 +41,11 @@ def main():
     ico = os.path.join(BUILD, "icon.ico")
     icon_image(256).save(ico, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
 
+    import comtypes.client                            # Live Captions reader: generate its COM wrapper now,
+    comtypes.client.GetModule("UIAutomationCore.dll")  # the installed app can't write it later
     subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--windowed", "--name", NAME,
                     "--icon", ico, "--add-data", f"{os.path.join(HERE, 'art')};art",
-                    "--collect-all", "winrt", "--hidden-import", "pystray._win32",
+                    "--collect-all", "winrt", "--collect-all", "comtypes", "--hidden-import", "pystray._win32",
                     "--distpath", os.path.join(BUILD, "dist"), "--workpath", os.path.join(BUILD, "work"),
                     "--specpath", BUILD, os.path.join(HERE, "app.py")], check=True)
 

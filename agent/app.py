@@ -186,7 +186,8 @@ class App:
             self.root.withdraw()
         # Start the agent last: two threads importing modules at once can break an import in the .exe
         if self.own_agent:
-            for m in ("asyncio", "psutil", "serial", "serial.tools.list_ports", "winrt.windows.media.control"):
+            for m in ("asyncio", "psutil", "serial", "serial.tools.list_ports", "winrt.windows.media.control",
+                      "comtypes.client"):
                 try:                                  # load what the agent imports lazily, here, first
                     __import__(m)
                 except ImportError:
@@ -314,8 +315,10 @@ class App:
         s = self.section(last=True)
         self.autostart = tk.BooleanVar(value=os.path.exists(STARTUP_LNK))
         self.led = tk.BooleanVar(value=bool(self.cfg["led"]))
+        self.lyrics = tk.BooleanVar(value=bool(self.cfg["lyrics"]))
         for text, var, cmd in (("Start with Windows", self.autostart, self.toggle_autostart),
-                               ("LED on the board", self.led, self.toggle_led)):
+                               ("LED on the board", self.led, self.toggle_led),
+                               ("Lyrics / captions", self.lyrics, self.toggle_lyrics)):
             tk.Checkbutton(s, text=text, variable=var, command=cmd, bg=PAPER, fg=INK, font=FONT,
                            activebackground=PAPER, selectcolor="white").pack(side="left", padx=(0, 16))
 
@@ -390,6 +393,10 @@ class App:
     def toggle_led(self):
         agent.save_config({"led": self.led.get()})
         agent.send_control([{"t": "cfg", "led": int(self.led.get())}])
+
+    def toggle_lyrics(self):
+        agent.save_config({"lyrics": self.lyrics.get()})
+        agent.send_control([{"t": "set", "lyrics": self.lyrics.get()}])
 
     def toggle_autostart(self):
         if self.autostart.get():

@@ -88,6 +88,7 @@ The app runs the agent, sits in the tray (closing the window hides it; Quit is i
 - step to the **next / previous panel**, or click a panel's name to jump to it (it stays 20 s, then rotation carries on);
 - pick which **panels rotate**, or **stop rotating** entirely (untick "Rotate through these panels"): the screen then stays on the panel you pick with Next / Prev, a shortcut or a click. Timed jumps (task finished, new song, reminder due) still happen and then go back to your panel;
 - the **orientation** and the **LED**;
+- **Lyrics / captions** on the Media panel. Music (Spotify and other music apps) gets time-synced lyrics from [LRCLIB](https://lrclib.net), a free lyrics database: only the song title, artist and length are sent. Videos get captions from Windows 11 **Live Captions** (Win+Ctrl+L; accept its first-run prompt once): while its window is open, its latest words show on the panel;
 - send **ASCII art** from `agent/art/`;
 - set **global shortcuts** (they work in any app): click **Change**, press the keys together, let go. Defaults: next panel **Ctrl+S+K**, previous **Ctrl+Alt+←**, stop / start rotating **Ctrl+Alt+↓**, Claude **Ctrl+Alt+C**, media **Ctrl+Alt+M**. Any combination works, including two ordinary keys plus modifiers. The last key of a shortcut is swallowed, so the K in Ctrl+S+K isn't typed, but the keys before it still reach the app you're in (Ctrl+S will still save). If that bothers you, pick a combo like Ctrl+Alt+→;
 - turn on **Start with Windows** (adds a shortcut to your Startup folder; it starts hidden in the tray).
