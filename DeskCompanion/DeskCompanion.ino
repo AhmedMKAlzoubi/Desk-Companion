@@ -64,6 +64,7 @@ const unsigned long CAL_REFRESH_MS = 1800000;  // re-fetch every 30 min
 #define LCD_DC   15
 #define LCD_RST  21
 #define LCD_BL   22
+#define BACKLIGHT 128   // screen brightness, 0-255 (255 = full)
 
 /* Rotation is set at runtime (0/2 portrait, 1/3 landscape) and saved;
    the PC agent can change it. The canvas stays in the panel's native
@@ -88,6 +89,18 @@ Arduino_Canvas *gfx = new Arduino_Canvas(172, 320, output);
 #define COL_STATUS 0x8410
 
 /* ---------- Helpers ---------------------------------------- */
+/* Small grey caption in a readable font. y = top of the letters, like the built-in font. */
+void smallText(int x, int y, const String &text, bool alignRight) {
+  gfx->setFont(u8g2_font_helvR10_tf); gfx->setTextColor(GREY_L);
+  if (alignRight) {
+    int16_t x1, y1; uint16_t w, h;
+    gfx->getTextBounds(text.c_str(), 0, 0, &x1, &y1, &w, &h);
+    x -= w;
+  }
+  gfx->setCursor(x, y + 10); gfx->print(text);
+  gfx->setFont((const GFXfont *)NULL);   // back to the built-in font for the big text
+}
+
 void drawCentered(const String &text, int y, uint8_t size, uint16_t color) {
   int16_t x1, y1; uint16_t w, h;
   gfx->setTextSize(size);
@@ -476,9 +489,7 @@ void drawSkyBody(unsigned long now) {
     double age = moonAgeDays();
     drawMoonAt(bx, by, 12, age);
     const char* nm = moonPhaseName(age);
-    gfx->setTextSize(1); gfx->setTextColor(GREY_L);
-    gfx->setCursor(SCR_W - 6 * (int)strlen(nm) - 6, 6);
-    gfx->print(nm);
+    smallText(SCR_W - 6, 5, nm, true);
   }
 }
 
@@ -588,11 +599,10 @@ void drawWeatherFrame() {
   if (wxEffect == WX_RAIN || wxEffect == WX_STORM) drawUmbrella(catX, GROUNDY);
 
   /* Text overlay */
-  gfx->setTextSize(1); gfx->setTextColor(GREY_L);
-  gfx->setCursor(8, 6); gfx->print(WX_PLACE);
+  smallText(8, 5, WX_PLACE, false);
 
   gfx->setTextSize(2); gfx->setTextColor(WHITE);
-  gfx->setCursor(8, 16); gfx->print(wxText);
+  gfx->setCursor(8, 20); gfx->print(wxText);
 
   if (wxValid) {
     gfx->setTextSize(4); gfx->setTextColor(WHITE);
@@ -602,14 +612,10 @@ void drawWeatherFrame() {
     gfx->drawCircle(degX, 46, 3, WHITE);                 // degree symbol
     gfx->setCursor(degX + 9, 42); gfx->print("C");
 
-    gfx->setTextSize(1); gfx->setTextColor(GREY_L);
-    gfx->setCursor(8, 84);
-    gfx->print("wind "); gfx->print((int)round(wxWind)); gfx->print(" km/h");
-    gfx->setCursor(8, 96);
-    gfx->print("humidity "); gfx->print((int)round(wxHumidity)); gfx->print("%");
+    smallText(8, 84, "wind " + String((int)round(wxWind)) + " km/h", false);
+    smallText(8, 99, "humidity " + String((int)round(wxHumidity)) + "%", false);
   } else {
-    gfx->setTextSize(1); gfx->setTextColor(GREY_L);
-    gfx->setCursor(8, 44); gfx->print("weather unavailable");
+    smallText(8, 44, "weather unavailable", false);
   }
 }
 
@@ -765,8 +771,7 @@ void drawCalendarFrame() {
   gfx->drawFastHLine(8, 27, gfx->width() - 16, GREY_D);
 
   if (calCount == 0) {
-    gfx->setTextSize(1); gfx->setTextColor(GREY_L);
-    gfx->setCursor(10, 44); gfx->print(calMsg.length() ? calMsg : "No upcoming events");
+    smallText(10, 40, calMsg.length() ? calMsg : "No upcoming events", false);
     return;
   }
 
@@ -777,11 +782,10 @@ void drawCalendarFrame() {
     if (calEv[i].allDay) strftime(dbuf, sizeof(dbuf), "%a %d %b  -  all day", &lt);
     else                 strftime(dbuf, sizeof(dbuf), "%a %d %b  %H:%M", &lt);
 
-    gfx->setTextSize(1); gfx->setTextColor(GREY_L);
-    gfx->setCursor(10, y); gfx->print(dbuf);
+    smallText(10, y, dbuf, false);
 
     gfx->setTextSize(2); gfx->setTextColor(WHITE);
-    gfx->setCursor(10, y + 11);
+    gfx->setCursor(10, y + 14);
     String su = calEv[i].summary;
     int maxc = (gfx->width() - 20) / 12;
     if ((int)su.length() > maxc) su = su.substring(0, maxc);
@@ -832,8 +836,7 @@ void setup() {
   Serial.begin(115200);
   randomSeed(esp_random());
 
-  pinMode(LCD_BL, OUTPUT);
-  digitalWrite(LCD_BL, HIGH);
+  analogWrite(LCD_BL, BACKLIGHT);
 
   gfx->begin();
   gfx->setUTF8Print(true);
